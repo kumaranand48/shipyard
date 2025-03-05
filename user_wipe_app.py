@@ -51,7 +51,7 @@ def delete_user_from_all_tables(conn, discord_user_ids):
             # Step 1: Get referral information before deletion
             query = """
             SELECT discord_user_id, referred_by_code
-            FROM poker_party_v3.referral_tracker
+            FROM referral_tracker
             WHERE discord_user_id = ANY(%s)
             """
             cur.execute(query, (discord_user_ids,))
@@ -85,7 +85,7 @@ def delete_user_from_all_tables(conn, discord_user_ids):
             # Step 3: Update referrer counters
             for referrer_code, decrement_by in referrer_counts.items():
                 query = """
-                UPDATE poker_party_v3.referral_tracker
+                UPDATE referral_tracker
                 SET 
                     redeemed_claims = GREATEST(0, redeemed_claims - %s),
                     redeemed_and_settled_claims = GREATEST(0, redeemed_and_settled_claims - %s),
