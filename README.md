@@ -1,4 +1,4 @@
-# Discord User Wiper
+# Discord User Purger
 
 A specialized service for safely removing Discord user data from the database while properly handling referral tracking.
 
