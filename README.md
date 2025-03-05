@@ -97,7 +97,7 @@ Pushing to the following branches will trigger automatic deployment:
 ## Database Tables Affected
 
 The service cleans data from the following tables:
-- `poker_party_v3.referral_tracker`
+- `referral_tracker`
 - `poker_party_v3.player_events`
 - `poker_party_v3.wallet_transaction`
 - `poker_party_v3.player_wallet`
@@ -113,7 +113,7 @@ A successful operation returns:
   "message": "Successfully processed 3 Discord user IDs",
   "details": {
     "deleted_records": {
-      "poker_party_v3.referral_tracker": 3,
+      "referral_tracker": 3,
       "poker_party_v3.player_events": 12,
       "poker_party_v3.wallet_transaction": 48,
       "poker_party_v3.player_wallet": 3,
