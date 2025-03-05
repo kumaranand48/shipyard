@@ -12,21 +12,6 @@ The Discord User Wiper provides a secure API for removing user data across multi
 
 ## API Endpoints
 
-### `POST /api/wipe-users`
-Delete users via CSV file upload.
-
-**Request:**
-```bash
-curl -X POST \
-  -H "X-API-Key: your_api_key" \
-  -F "file=@users_to_delete.csv" \
-  http://your-service-url/api/wipe-users
-```
-
-- dev: discord-user-purger-dev-4b0077.develop.erth.xyz
-- staging: discord-user-purger-staging-4b0077.develop.erth.xyz
-- prod: discord-user-purger-prod-4b0077.erth.xyz
-
 ### `POST /api/wipe-users-json`
 Delete users via JSON payload.
 
@@ -36,12 +21,28 @@ curl -X POST \
   -H "Content-Type: application/json" \
   -H "X-API-Key: your_api_key" \
   -d '{"discord_user_ids": ["667747950553858069", "1344016573068742719"]}' \
-  http://your-service-url/api/wipe-users-json
+  https://your-service-url/api/wipe-users-json
 ```
 - dev: discord-user-purger-dev-4b0077.develop.erth.xyz
 - staging: discord-user-purger-staging-4b0077.develop.erth.xyz
 - prod: discord-user-purger-prod-4b0077.erth.xyz
 
+
+### `POST /api/wipe-users`
+Delete users via CSV file upload.
+
+**Request:**
+```bash
+curl -X POST \
+  -H "X-API-Key: your_api_key" \
+  -F "file=@users_to_delete.csv" \
+  https://your-service-url/api/wipe-users
+```
+
+- dev: discord-user-purger-dev-4b0077.develop.erth.xyz
+- staging: discord-user-purger-staging-4b0077.develop.erth.xyz
+- prod: discord-user-purger-prod-4b0077.erth.xyz
+  
 ### `GET /health`
 Health check endpoint.
 
