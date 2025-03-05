@@ -68,7 +68,7 @@ def delete_user_from_all_tables(conn, discord_user_ids):
             
             # Step 2: Delete from all tables in proper order
             tables = [
-                "poker_party_v3.referral_tracker",
+                "referral_tracker",
                 "poker_party_v3.player_events",
                 "poker_party_v3.wallet_transaction",
                 "poker_party_v3.player_wallet",
