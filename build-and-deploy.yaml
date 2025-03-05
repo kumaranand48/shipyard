@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: "${NAMESPACE}"
+  name: "${APP_NAME}"
+  annotations:
+    app.gitlab.com/app: "${APP_NAME}"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: "${APP_NAME}"
+  strategy: {}
+  template:
+    metadata:
+      labels:
+        app: "${APP_NAME}"
+        app.gitlab.com/app: "${APP_NAME}"
+    spec:
+      containers:
+        - name: "${APP_NAME}"
+          image: "$REGISTRY/$REPOSITORY:$IMAGE_TAG"
+          imagePullPolicy: Always
+          env:
+          - name: DB_NAME
+            value: "${POSTGRES_DB_NAME}"
+          - name: DB_USER
+            value: "${POSTGRES_DB_USERNAME}"
+          - name: DB_PASSWORD
+            value: "${POSTGRES_DB_PASSWD}"
+          - name: DB_HOST
+            value: "${POSTGRES_HOST}"
+          - name: DB_PORT
+            value: "5432"
+          - name: API_KEY
+            value: "${USER_WIPER_API_KEY}"
+          ports:
+            - containerPort: 5000
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+            successThreshold: 1
+      securityContext:
+        runAsUser: 1001
+        runAsGroup: 1001
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: "${APP_NAME}"
+  namespace: "${NAMESPACE}"
+  annotations:
+    app.gitlab.com/app: "${APP_NAME}"
+    alb.ingress.kubernetes.io/target-type: ip
+  labels:
+    application: "${APP_NAME}"
+spec:
+  selector:
+    app: "${APP_NAME}"
+  ports:
+    - name: app-port
+      port: 5000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: "${APP_NAME}"
+  namespace: "${NAMESPACE}"
+  annotations:
+    alb.ingress.kubernetes.io/group.name: public.group
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=600
+    external-dns.alpha.kubernetes.io/hostname: "${HOST}"
+spec:
+  ingressClassName: alb
+  rules:
+    - host: "${HOST}"
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: "${APP_NAME}"
+                port:
+                  number: 5000
