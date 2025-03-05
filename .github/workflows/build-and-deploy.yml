@@ -94,6 +94,7 @@ jobs:
           REPOSITORY: ${{ needs.build.outputs.REPOSITORY }}
           IMAGE_TAG: ${{ needs.build.outputs.IMAGE_TAG }}
           NAMESPACE: ${{ vars.NAMESPACE }}
+          APP_NAME: ${{ vars.APP_NAME }}
           POSTGRES_HOST: ${{ vars.POSTGRES_HOST }}
           POSTGRES_DB_USERNAME: ${{ vars.POSTGRES_DB_USERNAME }}
           POSTGRES_DB_PASSWD: ${{ secrets.POSTGRES_DB_PASSWD }}
