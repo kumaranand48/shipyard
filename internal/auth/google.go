@@ -125,10 +125,15 @@ func (g *GoogleOAuth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	email := strings.ToLower(userInfo.Email)
-	domainOK := g.allowedDomain != "" && strings.HasSuffix(email, "@"+g.allowedDomain)
-	userOK := len(g.allowedUsers) > 0 && g.allowedUsers[email]
-	if !domainOK && !userOK {
-		log.Printf("auth: access denied for %s — not in allowed domain or user list", userInfo.Email)
+	// Gate 1: domain check
+	if g.allowedDomain != "" && !strings.HasSuffix(email, "@"+g.allowedDomain) {
+		log.Printf("auth: access denied for %s — domain not allowed", userInfo.Email)
+		http.Error(w, "access denied", http.StatusForbidden)
+		return
+	}
+	// Gate 2: user allowlist (only enforced when list is non-empty)
+	if len(g.allowedUsers) > 0 && !g.allowedUsers[email] {
+		log.Printf("auth: access denied for %s — not in allowed users list", userInfo.Email)
 		http.Error(w, "access denied", http.StatusForbidden)
 		return
 	}

@@ -31,9 +31,16 @@ func RequireAuth(sessionSecret, allowedDomain string, allowedUsers map[string]bo
 			}
 
 			email := strings.ToLower(claims.Email)
-			domainOK := allowedDomain != "" && strings.HasSuffix(email, "@"+allowedDomain)
-			userOK := len(allowedUsers) > 0 && allowedUsers[email]
-			if !domainOK && !userOK {
+			// Gate 1: domain check
+			if allowedDomain != "" && !strings.HasSuffix(email, "@"+allowedDomain) {
+				ClearSession(w)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]string{"error": "forbidden"})
+				return
+			}
+			// Gate 2: user allowlist (only enforced when list is non-empty)
+			if len(allowedUsers) > 0 && !allowedUsers[email] {
 				ClearSession(w)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)
