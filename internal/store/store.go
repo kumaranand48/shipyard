@@ -365,6 +365,16 @@ func (s *Store) GetLatestReleasesByBranch(repoName string, branches []string) ma
 				break
 			}
 		}
+		// Fallback for lts branch: match semver tags (e.g. v0.5.x) when no lts- prefix exists
+		if branch == "lts" && result[branch] == nil {
+			for i := range rels {
+				r := &rels[i]
+				if len(r.TagName) > 0 && r.TagName[0] == 'v' {
+					result[branch] = r
+					break
+				}
+			}
+		}
 	}
 	return result
 }
