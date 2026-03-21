@@ -21,12 +21,13 @@ const stateCookieName = "oauth_state"
 type GoogleOAuth struct {
 	config        *oauth2.Config
 	allowedUsers  map[string]bool
+	allowedDomain string
 	sessionSecret string
 	httpClient    *http.Client
 }
 
 // NewGoogleOAuth creates a new GoogleOAuth handler.
-func NewGoogleOAuth(clientID, clientSecret, redirectURL string, allowedUsers []string, sessionSecret string) *GoogleOAuth {
+func NewGoogleOAuth(clientID, clientSecret, redirectURL string, allowedUsers []string, allowedDomain string, sessionSecret string) *GoogleOAuth {
 	allowed := make(map[string]bool, len(allowedUsers))
 	for _, u := range allowedUsers {
 		allowed[strings.ToLower(strings.TrimSpace(u))] = true
@@ -47,6 +48,7 @@ func NewGoogleOAuth(clientID, clientSecret, redirectURL string, allowedUsers []s
 	return &GoogleOAuth{
 		config:        cfg,
 		allowedUsers:  allowed,
+		allowedDomain: strings.ToLower(strings.TrimSpace(allowedDomain)),
 		sessionSecret: sessionSecret,
 		httpClient:    &http.Client{Timeout: 10 * time.Second},
 	}
@@ -70,7 +72,11 @@ func (g *GoogleOAuth) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   300,                  // 5 minutes — enough to complete the OAuth flow
 	})
 
-	url := g.config.AuthCodeURL(state, oauth2.AccessTypeOnline)
+	opts := []oauth2.AuthCodeOption{oauth2.AccessTypeOnline}
+	if g.allowedDomain != "" {
+		opts = append(opts, oauth2.SetAuthURLParam("hd", g.allowedDomain))
+	}
+	url := g.config.AuthCodeURL(state, opts...)
 	http.Redirect(w, r, url, http.StatusTemporaryRedirect)
 }
 
@@ -118,8 +124,11 @@ func (g *GoogleOAuth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(g.allowedUsers) > 0 && !g.allowedUsers[strings.ToLower(userInfo.Email)] {
-		log.Printf("auth: access denied for %s — not in allowed users list", userInfo.Email)
+	email := strings.ToLower(userInfo.Email)
+	domainOK := g.allowedDomain != "" && strings.HasSuffix(email, "@"+g.allowedDomain)
+	userOK := len(g.allowedUsers) > 0 && g.allowedUsers[email]
+	if !domainOK && !userOK {
+		log.Printf("auth: access denied for %s — not in allowed domain or user list", userInfo.Email)
 		http.Error(w, "access denied", http.StatusForbidden)
 		return
 	}

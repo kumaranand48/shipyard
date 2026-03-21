@@ -52,6 +52,7 @@ func main() {
 		cfg.GoogleClientSecret,
 		redirectURL,
 		cfg.AllowedUsers,
+		cfg.AllowedDomain,
 		cfg.SessionSecret,
 	)
 	authHandler := handlers.NewAuthHandler(googleOAuth)

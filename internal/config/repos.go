@@ -17,6 +17,7 @@ type AppConfig struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	AllowedUsers       []string
+	AllowedDomain      string
 	SessionSecret      string
 	GitHubToken        string
 	GitHubOrg          string
@@ -111,6 +112,7 @@ func LoadAppConfig() *AppConfig {
 		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
 		AllowedUsers:       allowedUsers,
+		AllowedDomain:      getEnvOrDefault("ALLOWED_DOMAIN", "dotearth.io"),
 		SessionSecret:      os.Getenv("SESSION_SECRET"),
 		GitHubToken:        os.Getenv("GITHUB_TOKEN"),
 		GitHubOrg:          getEnvOrDefault("GITHUB_ORG", "dotErth"),
