@@ -81,14 +81,20 @@ func main() {
 	r.Get("/auth/callback", authHandler.HandleCallback)
 	r.Post("/auth/logout", authHandler.HandleLogout)
 
+	allowedUsers := make(map[string]bool, len(cfg.AllowedUsers))
+	for _, u := range cfg.AllowedUsers {
+		allowedUsers[strings.ToLower(strings.TrimSpace(u))] = true
+	}
+	requireAuth := auth.RequireAuth(cfg.SessionSecret, cfg.AllowedDomain, allowedUsers)
+
 	r.Group(func(r chi.Router) {
-		r.Use(auth.RequireAuth(cfg.SessionSecret))
+		r.Use(requireAuth)
 		r.Get("/auth/me", authHandler.HandleMe)
 	})
 
 	// All API routes require a valid session
 	r.Group(func(r chi.Router) {
-		r.Use(auth.RequireAuth(cfg.SessionSecret))
+		r.Use(requireAuth)
 
 		r.Get("/api/repos", repoHandler.HandleListRepos)
 		r.Get("/api/repos/{repo}/status", repoHandler.HandleGetRepo)

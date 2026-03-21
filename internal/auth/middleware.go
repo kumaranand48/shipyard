@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 )
 
 type contextKey string
@@ -16,9 +17,9 @@ type UserContext struct {
 	Name  string
 }
 
-// RequireAuth returns a middleware that validates the session JWT.
-// On failure it returns 401. On success it stores user info in context.
-func RequireAuth(sessionSecret string) func(http.Handler) http.Handler {
+// RequireAuth returns a middleware that validates the session JWT and enforces
+// domain/user allowlist on every request — not just at login time.
+func RequireAuth(sessionSecret, allowedDomain string, allowedUsers map[string]bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			claims, err := ValidateSession(r, sessionSecret)
@@ -26,6 +27,17 @@ func RequireAuth(sessionSecret string) func(http.Handler) http.Handler {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnauthorized)
 				json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
+				return
+			}
+
+			email := strings.ToLower(claims.Email)
+			domainOK := allowedDomain != "" && strings.HasSuffix(email, "@"+allowedDomain)
+			userOK := len(allowedUsers) > 0 && allowedUsers[email]
+			if !domainOK && !userOK {
+				ClearSession(w)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]string{"error": "forbidden"})
 				return
 			}
 
