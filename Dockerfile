@@ -1,12 +1,29 @@
-FROM python:3.11-slim
+# --- Stage 1: Build frontend ---
+FROM node:20-alpine AS frontend-build
+WORKDIR /app/frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
 
+# --- Stage 2: Build backend ---
+FROM golang:1.22-alpine AS backend-build
 WORKDIR /app
-
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
+# Install git (needed by go mod download for some deps)
+RUN apk add --no-cache git
+COPY go.mod go.sum ./
+RUN go mod download
 COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o /release-orchestrator ./cmd/server
 
-EXPOSE 5000
-
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "user_wipe_app:app"]
+# --- Stage 3: Runtime image ---
+FROM alpine:3.19
+RUN apk add --no-cache ca-certificates tzdata && \
+    addgroup -g 1000 app && adduser -u 1000 -G app -D app
+WORKDIR /app
+COPY --from=backend-build /release-orchestrator .
+COPY --from=frontend-build /app/frontend/dist ./static
+RUN chown -R app:app /app
+USER app
+EXPOSE 8080
+ENTRYPOINT ["/app/release-orchestrator"]
