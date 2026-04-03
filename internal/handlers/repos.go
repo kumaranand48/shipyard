@@ -148,6 +148,9 @@ func (h *RepoHandler) HandlePromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Bust the PR list cache so the next /api/repos call sees the new PR immediately
+	h.github.InvalidatePRListCache(h.org, rc.Name, stageTarget, stageSource)
+
 	userEmail := "unknown"
 	if u := auth.GetUser(r); u != nil {
 		userEmail = u.Email
