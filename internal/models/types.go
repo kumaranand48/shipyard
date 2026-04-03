@@ -175,3 +175,32 @@ type RepoRelease struct {
 	HTMLURL     string    `json:"html_url"`
 	PublishedAt time.Time `json:"published_at"`
 }
+
+// GardenPartyUpdateRequest is the request body for updating the GardenParty scene.
+type GardenPartyUpdateRequest struct {
+	SceneID string `json:"scene_id"`
+	Backend string `json:"backend"` // "erth.ai" or "next.erth.ai"
+}
+
+// GardenPartyUpdateResponse is the response from a GardenParty update.
+type GardenPartyUpdateResponse struct {
+	JobID   string `json:"job_id"`
+	Status  string `json:"status"`
+	Message string `json:"message"`
+}
+
+// GardenPartyInfo represents the current GardenParty configuration.
+type GardenPartyInfo struct {
+	SceneID  string `json:"scene_id"`
+	Backend  string `json:"backend"`
+	SceneURL string `json:"scene_url"`
+}
+
+// GardenPartyBuildStatus represents the status of an Amplify build.
+type GardenPartyBuildStatus struct {
+	JobID     string               `json:"job_id"`
+	Status    string               `json:"status"` // "PENDING","RUNNING","SUCCEED","FAILED","CANCELLING","CANCELLED"
+	Steps     []WorkflowJobSummary `json:"steps"`
+	StartedAt string              `json:"started_at,omitempty"`
+	EndedAt   string              `json:"ended_at,omitempty"`
+}

@@ -17,6 +17,7 @@ const baseURL = "https://api.github.com"
 type cacheEntry struct {
 	data      []byte
 	expiresAt time.Time
+	etag      string
 }
 
 // Client is a GitHub REST API client.
@@ -85,20 +86,46 @@ func (c *Client) get(path string, result interface{}) error {
 	return json.NewDecoder(resp.Body).Decode(result)
 }
 
-// getCached performs a GET with in-memory caching.
+// getCached performs a GET with in-memory caching and ETag-based conditional
+// requests. When the cache expires but we have a stored ETag, we send
+// If-None-Match so GitHub can return 304 Not Modified without counting against
+// the API rate limit.
 func (c *Client) getCached(path string, result interface{}, ttl time.Duration) error {
 	c.mu.RLock()
-	if e, ok := c.cache[path]; ok && time.Now().Before(e.expiresAt) {
+	entry, haveCached := c.cache[path]
+	if haveCached && time.Now().Before(entry.expiresAt) {
 		c.mu.RUnlock()
-		return json.Unmarshal(e.data, result)
+		return json.Unmarshal(entry.data, result)
 	}
 	c.mu.RUnlock()
 
-	resp, err := c.do("GET", path, nil)
+	// Build the request directly so we can attach If-None-Match without
+	// changing the do() signature.
+	req, err := http.NewRequest("GET", baseURL+path, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if haveCached && entry.etag != "" {
+		req.Header.Set("If-None-Match", entry.etag)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("executing request: %w", err)
 	}
 	defer resp.Body.Close()
+
+	// 304 Not Modified — data unchanged, refresh TTL and return cached data.
+	if resp.StatusCode == http.StatusNotModified && haveCached {
+		c.mu.Lock()
+		entry.expiresAt = time.Now().Add(ttl)
+		c.cache[path] = entry
+		c.mu.Unlock()
+		return json.Unmarshal(entry.data, result)
+	}
 
 	if resp.StatusCode == http.StatusNotFound {
 		return fmt.Errorf("not found: %s", path)
@@ -108,6 +135,7 @@ func (c *Client) getCached(path string, result interface{}, ttl time.Duration) e
 		return fmt.Errorf("API error %d: %s", resp.StatusCode, string(body))
 	}
 
+	// 200 OK — store fresh data + ETag.
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fmt.Errorf("reading response: %w", err)
@@ -117,7 +145,11 @@ func (c *Client) getCached(path string, result interface{}, ttl time.Duration) e
 	}
 
 	c.mu.Lock()
-	c.cache[path] = cacheEntry{data: data, expiresAt: time.Now().Add(ttl)}
+	c.cache[path] = cacheEntry{
+		data:      data,
+		expiresAt: time.Now().Add(ttl),
+		etag:      resp.Header.Get("ETag"),
+	}
 	c.mu.Unlock()
 
 	return nil
@@ -159,12 +191,17 @@ func (c *Client) GetBranchHead(owner, repo, branch string) (string, error) {
 	return b.Commit.SHA, nil
 }
 
+// prListCacheKey returns the cache key used for open-PR list queries.
+func prListCacheKey(owner, repo, base, head string) string {
+	return fmt.Sprintf("/repos/%s/%s/pulls?state=open&base=%s&head=%s:%s&per_page=10",
+		owner, repo, url.QueryEscape(base), owner, url.QueryEscape(head))
+}
+
 // GetPRs lists open pull requests from head branch to base branch.
 func (c *Client) GetPRs(owner, repo, base, head string) ([]PullRequest, error) {
 	var prs []PullRequest
-	path := fmt.Sprintf("/repos/%s/%s/pulls?state=open&base=%s&head=%s:%s&per_page=10",
-		owner, repo, url.QueryEscape(base), owner, url.QueryEscape(head))
-	if err := c.getCached(path, &prs, 30*time.Second); err != nil {
+	path := prListCacheKey(owner, repo, base, head)
+	if err := c.getCached(path, &prs, 10*time.Second); err != nil {
 		return nil, fmt.Errorf("getting PRs for %s/%s (%s→%s): %w", owner, repo, head, base, err)
 	}
 	return prs, nil
@@ -186,6 +223,19 @@ func (c *Client) GetMergedPRs(owner, repo, base string, perPage int) ([]PullRequ
 		}
 	}
 	return merged, nil
+}
+
+// InvalidateCache removes a specific cache entry by its exact key.
+func (c *Client) InvalidateCache(key string) {
+	c.mu.Lock()
+	delete(c.cache, key)
+	c.mu.Unlock()
+}
+
+// InvalidatePRListCache removes the cached open-PR list for a specific stage so
+// the next call to GetPRs fetches fresh data from GitHub.
+func (c *Client) InvalidatePRListCache(owner, repo, base, head string) {
+	c.InvalidateCache(prListCacheKey(owner, repo, base, head))
 }
 
 // CreatePR creates a pull request.

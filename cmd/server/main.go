@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/dotErth/release-orchestrator/internal/auth"
+	awsclient "github.com/dotErth/release-orchestrator/internal/aws"
 	"github.com/dotErth/release-orchestrator/internal/config"
 	ghclient "github.com/dotErth/release-orchestrator/internal/github"
 	"github.com/dotErth/release-orchestrator/internal/handlers"
@@ -60,6 +61,8 @@ func main() {
 	hotfixHandler := handlers.NewHotfixHandler(gh, cfg.GitHubOrg)
 	activityHandler := handlers.NewActivityHandler(gh, cfg.GitHubOrg, cfg.Repos)
 	historyHandler := handlers.NewHistoryHandler(gh, cfg.GitHubOrg, cfg.Repos, st)
+	amplifyClient := awsclient.NewAmplifyClient("d2u230q4xhpjm2", "us-east-1", "arn:aws:iam::782089075377:role/ReleaseOrchestratorAmplifyAccess")
+	gardenPartyHandler := handlers.NewGardenPartyHandler(amplifyClient)
 
 	r := chi.NewRouter()
 
@@ -105,6 +108,9 @@ func main() {
 		r.Get("/api/activity", activityHandler.HandleActivity)
 		r.Get("/api/history", historyHandler.HandleHistory)
 		r.Get("/api/releases", historyHandler.HandleAllReleases)
+		r.Get("/api/gardenparty/info", gardenPartyHandler.HandleGetInfo)
+		r.Post("/api/gardenparty/update", gardenPartyHandler.HandleUpdate)
+		r.Get("/api/gardenparty/status", gardenPartyHandler.HandleGetBuildStatus)
 	})
 
 	staticDir := "./static"

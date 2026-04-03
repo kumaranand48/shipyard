@@ -16,6 +16,7 @@ import RepoTable from './RepoTable'
 import ReleaseHistory from './ReleaseHistory'
 import ActivityFeed from './ActivityFeed'
 import ReleaseNotes from './ReleaseNotes'
+import GardenPartyCard from './GardenPartyCard'
 import AllReleaseNotes from './AllReleaseNotes'
 import { get } from '../api/client'
 
@@ -48,6 +49,25 @@ export default function Dashboard({ user, onLogout }) {
     setLastRefresh(new Date())
   }, [])
 
+  // Optimistically mark a stage as having a newly-created PR so the cell
+  // updates instantly without waiting for the next /api/repos response.
+  const applyOptimisticPR = useCallback((repoName, stage, prNumber, prUrl) => {
+    if (!prNumber || !prUrl) return
+    setRepos((prev) =>
+      prev.map((repo) => {
+        if (repo.name !== repoName) return repo
+        const stages = { ...repo.stages }
+        if (stages[stage]) {
+          stages[stage] = {
+            ...stages[stage],
+            pr: { number: prNumber, url: prUrl, status: 'open', title: '', author: '', files_changed: 0, additions: 0, deletions: 0 },
+          }
+        }
+        return { ...repo, stages }
+      })
+    )
+  }, [])
+
   // Initial load
   useEffect(() => {
     fetchRepos()
@@ -66,6 +86,16 @@ export default function Dashboard({ user, onLogout }) {
     const interval = setInterval(fetchRepos, hasBuilding ? 10_000 : 30_000)
     return () => clearInterval(interval)
   }, [fetchRepos, hasBuilding])
+
+  // Refresh immediately when the user switches back to this tab (e.g. after
+  // merging a PR on GitHub in another tab).
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchRepos()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [fetchRepos])
 
   const handleLogout = async () => {
     try {
@@ -209,7 +239,10 @@ export default function Dashboard({ user, onLogout }) {
                 loading={reposLoading}
                 error={reposError}
                 onRefresh={fetchRepos}
+                onOptimisticPR={applyOptimisticPR}
               />
+
+              <GardenPartyCard />
 
               <ReleaseNotes repos={repos} />
             </>

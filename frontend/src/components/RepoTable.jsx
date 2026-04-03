@@ -17,7 +17,7 @@ import HotfixModal from './HotfixModal'
 import DriftWarning from './DriftWarning'
 import QuickLinks from './QuickLinks'
 
-export default function RepoTable({ repos, loading, error, onRefresh }) {
+export default function RepoTable({ repos, loading, error, onRefresh, onOptimisticPR }) {
   const [promoteModal, setPromoteModal] = useState(null) // { repo, stage }
   const [hotfixModal, setHotfixModal] = useState(null) // { repo }
 
@@ -103,7 +103,8 @@ export default function RepoTable({ repos, loading, error, onRefresh }) {
           onClose={() => setPromoteModal(null)}
           repo={promoteModal.repo}
           stage={promoteModal.stage}
-          onSuccess={() => {
+          onSuccess={(result) => {
+            onOptimisticPR?.(promoteModal.repo.name, promoteModal.stage, result?.pr_number, result?.pr_url)
             setPromoteModal(null)
             onRefresh?.()
           }}
