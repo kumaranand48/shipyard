@@ -10,12 +10,6 @@ import { Button } from './ui/button'
 import CommitDiff from './CommitDiff'
 import { get, post } from '../api/client'
 
-const STAGE_LABELS = {
-  'dev-to-staging': { source: 'development', target: 'staging' },
-  'staging-to-main': { source: 'staging', target: 'main' },
-  'main-to-lts': { source: 'main', target: 'lts' },
-}
-
 export default function PromoteModal({ open, onClose, repo, stage, onSuccess }) {
   const [compare, setCompare] = useState(null)
   const [compareLoading, setCompareLoading] = useState(false)
@@ -23,7 +17,10 @@ export default function PromoteModal({ open, onClose, repo, stage, onSuccess }) 
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
 
-  const stageInfo = stage ? STAGE_LABELS[stage] : null
+  const stageData = repo?.stages?.[stage]
+  const stageInfo = stageData
+    ? { source: stageData.source_branch, target: stageData.target_branch }
+    : null
 
   useEffect(() => {
     if (!open || !repo || !stageInfo) return

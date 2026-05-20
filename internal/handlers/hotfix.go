@@ -9,31 +9,37 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/dotErth/release-orchestrator/internal/auth"
-	"github.com/dotErth/release-orchestrator/internal/config"
-	ghclient "github.com/dotErth/release-orchestrator/internal/github"
-	"github.com/dotErth/release-orchestrator/internal/models"
+	"github.com/kumaranand48/shipyard/internal/auth"
+	"github.com/kumaranand48/shipyard/internal/config"
+	ghclient "github.com/kumaranand48/shipyard/internal/github"
+	"github.com/kumaranand48/shipyard/internal/models"
 )
 
-// safeBranchName only allows characters that are valid in a git branch name.
-// Rejects anything that could be used for injection or path traversal.
 var safeBranchName = regexp.MustCompile(`^[a-zA-Z0-9_\-./]+$`)
 
-// HotfixHandler handles hotfix PR creation.
 type HotfixHandler struct {
-	github *ghclient.Client
-	org    string
+	github    *ghclient.Client
+	repos     []config.RepoConfig
+	ticketRe  *regexp.Regexp
+	ticketURL string
 }
 
-// NewHotfixHandler creates a new HotfixHandler.
-func NewHotfixHandler(gh *ghclient.Client, org string) *HotfixHandler {
-	return &HotfixHandler{github: gh, org: org}
+func NewHotfixHandler(gh *ghclient.Client, repos []config.RepoConfig, ticket config.TicketConfig) *HotfixHandler {
+	h := &HotfixHandler{github: gh, repos: repos, ticketURL: ticket.URLTemplate}
+	if ticket.Pattern != "" {
+		re, err := regexp.Compile(ticket.Pattern)
+		if err != nil {
+			log.Printf("WARNING: invalid ticket pattern %q in hotfix handler: %v", ticket.Pattern, err)
+		} else {
+			h.ticketRe = re
+		}
+	}
+	return h
 }
 
-// HandleHotfix creates a hotfix PR from a source branch to a release target.
 func (h *HotfixHandler) HandleHotfix(w http.ResponseWriter, r *http.Request) {
 	repoName := chi.URLParam(r, "repo")
-	rc, ok := config.GetRepoByName(repoName)
+	rc, ok := config.GetRepoByName(h.repos, repoName)
 	if !ok {
 		writeError(w, http.StatusNotFound, "repository not found")
 		return
@@ -50,41 +56,33 @@ func (h *HotfixHandler) HandleHotfix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate branch name format before touching GitHub API
 	if !safeBranchName.MatchString(req.SourceBranch) || len(req.SourceBranch) > 255 {
 		writeError(w, http.StatusBadRequest, "source_branch contains invalid characters")
 		return
 	}
 
-	// Target must be a known release branch (not development — hotfixes go forward)
-	validTargets := map[string]bool{
-		"staging": true,
-		"main":    true,
-		"lts":     true,
-	}
-	if !validTargets[req.TargetBranch] {
-		writeError(w, http.StatusBadRequest, "target_branch must be staging, main, or lts")
+	if req.TargetBranch == "" {
+		writeError(w, http.StatusBadRequest, "target_branch is required")
 		return
 	}
 
-	// Verify source branch actually exists on GitHub
-	if !h.github.BranchExists(h.org, rc.Name, req.SourceBranch) {
+	if !h.github.BranchExists(rc.Owner(), rc.Repo(), req.SourceBranch) {
 		writeError(w, http.StatusBadRequest, "source branch does not exist")
 		return
 	}
-
-	// Verify target branch exists (lts may not be present on all repos)
-	if !h.github.BranchExists(h.org, rc.Name, req.TargetBranch) {
+	if !h.github.BranchExists(rc.Owner(), rc.Repo(), req.TargetBranch) {
 		writeError(w, http.StatusBadRequest, "target branch does not exist")
 		return
 	}
 
-	compare, compareErr := h.github.CompareBranches(h.org, rc.Name, req.TargetBranch, req.SourceBranch)
-	prBody := buildPRBody(rc.Label, req.SourceBranch, req.TargetBranch, compare, compareErr)
-	prBody = "⚠️ **Hotfix PR** — created by Release Orchestrator.\n\n" + prBody
+	compare, compareErr := h.github.CompareBranches(rc.Owner(), rc.Repo(), req.TargetBranch, req.SourceBranch)
+
+	rh := &RepoHandler{ticketRe: h.ticketRe, ticketURL: h.ticketURL}
+	prBody := rh.buildPRBody(rc.Label, req.SourceBranch, req.TargetBranch, compare, compareErr)
+	prBody = "**Hotfix PR** — created by Shipyard.\n\n" + prBody
 
 	title := fmt.Sprintf("[Hotfix] %s — %s → %s", rc.Label, req.SourceBranch, req.TargetBranch)
-	created, err := h.github.CreatePR(h.org, rc.Name, title, prBody, req.SourceBranch, req.TargetBranch)
+	created, err := h.github.CreatePR(rc.Owner(), rc.Repo(), title, prBody, req.SourceBranch, req.TargetBranch)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create hotfix PR")
 		return

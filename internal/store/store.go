@@ -2,16 +2,15 @@ package store
 
 import (
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
-	"github.com/dotErth/release-orchestrator/internal/config"
-	ghclient "github.com/dotErth/release-orchestrator/internal/github"
-	"github.com/dotErth/release-orchestrator/internal/models"
+	"github.com/kumaranand48/shipyard/internal/config"
+	ghclient "github.com/kumaranand48/shipyard/internal/github"
+	"github.com/kumaranand48/shipyard/internal/models"
 )
 
 // Store is a disk-persisted, in-memory historical data store.
@@ -60,20 +59,18 @@ func New(dataDir string) *Store {
 }
 
 // Load reads all cached data from disk into memory. Call once at startup.
-func (s *Store) Load(repos []config.RepoConfig) {
+func (s *Store) Load(repos []config.RepoConfig, stages []config.StageConfig) {
 	if !s.enabled {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	stages := []string{"dev-to-staging", "staging-to-main", "main-to-lts"}
-
 	for _, rc := range repos {
 		// Load merged PR history per stage
 		for _, stage := range stages {
-			key := rc.Name + "/" + stage
-			path := filepath.Join(s.dataDir, "releases", rc.Name, stage+".json")
+			key := rc.Name + "/" + stage.Name
+			path := filepath.Join(s.dataDir, "releases", rc.Name, stage.Name+".json")
 			var entries []models.ReleaseEntry
 			if data, err := os.ReadFile(path); err == nil {
 				if err := json.Unmarshal(data, &entries); err == nil {
@@ -123,16 +120,7 @@ func (s *Store) GetReleases(repoName string) []models.RepoRelease {
 
 // Sync fetches incremental data from GitHub and updates the store.
 // On cold start (empty store), fetches up to 30 items. Subsequently, fetches only new items.
-func (s *Store) Sync(gh *ghclient.Client, org string, repos []config.RepoConfig) {
-	type stageMap struct {
-		name, source, target string
-	}
-	stages := []stageMap{
-		{"dev-to-staging", "development", "staging"},
-		{"staging-to-main", "staging", "main"},
-		{"main-to-lts", "main", "lts"},
-	}
-
+func (s *Store) Sync(gh *ghclient.Client, repos []config.RepoConfig, stages []config.StageConfig) {
 	var wg sync.WaitGroup
 	for _, rc := range repos {
 		wg.Add(1)
@@ -141,17 +129,17 @@ func (s *Store) Sync(gh *ghclient.Client, org string, repos []config.RepoConfig)
 
 			// Sync merged PRs per stage
 			for _, st := range stages {
-				s.syncMergedPRs(gh, org, rc, st.name, st.source, st.target)
+				s.syncMergedPRs(gh, rc, st.Name, st.Source, st.Target)
 			}
 
 			// Sync GitHub releases
-			s.syncGitHubReleases(gh, org, rc)
+			s.syncGitHubReleases(gh, rc)
 		}(rc)
 	}
 	wg.Wait()
 }
 
-func (s *Store) syncMergedPRs(gh *ghclient.Client, org string, rc config.RepoConfig, stageName, source, target string) {
+func (s *Store) syncMergedPRs(gh *ghclient.Client, rc config.RepoConfig, stageName, source, target string) {
 	key := rc.Name + "/" + stageName
 
 	s.mu.RLock()
@@ -164,7 +152,7 @@ func (s *Store) syncMergedPRs(gh *ghclient.Client, org string, rc config.RepoCon
 		perPage = 30
 	}
 
-	prs, err := gh.GetMergedPRs(org, rc.Name, target, perPage)
+	prs, err := gh.GetMergedPRs(rc.Owner(), rc.Repo(), target, perPage)
 	if err != nil {
 		log.Printf("store: sync merged PRs %s: %v", key, err)
 		return
@@ -192,7 +180,7 @@ func (s *Store) syncMergedPRs(gh *ghclient.Client, org string, rc config.RepoCon
 		}
 
 		// Fetch latest workflow run on target as proxy for deploy status
-		if run, werr := gh.GetLatestWorkflowRun(org, rc.Name, rc.MonitorWorkflow, target); werr == nil && run != nil {
+		if run, werr := gh.GetLatestWorkflowRun(rc.Owner(), rc.Repo(), rc.MonitorWorkflow, target); werr == nil && run != nil {
 			entry.WorkflowStatus = run.Conclusion
 			if run.Status == "in_progress" || run.Status == "queued" {
 				entry.WorkflowStatus = "in_progress"
@@ -234,7 +222,7 @@ func (s *Store) syncMergedPRs(gh *ghclient.Client, org string, rc config.RepoCon
 	log.Printf("store: synced %d new PR entries for %s", len(newEntries), key)
 }
 
-func (s *Store) syncGitHubReleases(gh *ghclient.Client, org string, rc config.RepoConfig) {
+func (s *Store) syncGitHubReleases(gh *ghclient.Client, rc config.RepoConfig) {
 	s.mu.RLock()
 	isCold := len(s.releases[rc.Name]) == 0
 	var lastID int64
@@ -248,7 +236,7 @@ func (s *Store) syncGitHubReleases(gh *ghclient.Client, org string, rc config.Re
 		perPage = 30
 	}
 
-	ghRels, err := gh.GetReleases(org, rc.Name, perPage)
+	ghRels, err := gh.GetReleases(rc.Owner(), rc.Repo(), perPage)
 	if err != nil {
 		log.Printf("store: sync releases %s: %v", rc.Name, err)
 		return
@@ -335,16 +323,16 @@ func (s *Store) writeJSON(path string, v interface{}) {
 }
 
 // StartBackgroundSync runs the sync loop. Call in a goroutine.
-func (s *Store) StartBackgroundSync(gh *ghclient.Client, org string, repos []config.RepoConfig) {
+func (s *Store) StartBackgroundSync(gh *ghclient.Client, repos []config.RepoConfig, stages []config.StageConfig) {
 	// Initial sync immediately
 	log.Println("store: running initial sync...")
-	s.Sync(gh, org, repos)
+	s.Sync(gh, repos, stages)
 	log.Println("store: initial sync complete")
 
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
-		s.Sync(gh, org, repos)
+		s.Sync(gh, repos, stages)
 	}
 }
 
@@ -365,27 +353,8 @@ func (s *Store) GetLatestReleasesByBranch(repoName string, branches []string) ma
 				break
 			}
 		}
-		// Fallback for lts branch: match semver tags (e.g. v0.5.x) when no lts- prefix exists
-		if branch == "lts" && result[branch] == nil {
-			for i := range rels {
-				r := &rels[i]
-				if len(r.TagName) > 0 && r.TagName[0] == 'v' {
-					result[branch] = r
-					break
-				}
-			}
-		}
 	}
 	return result
-}
-
-// LatestReleasesForAllBranches is a helper for a single repo across standard branches.
-func (s *Store) LatestReleasesForAllBranches(repoName string, hasLTS bool) map[string]*models.RepoRelease {
-	branches := []string{"development", "staging", "main"}
-	if hasLTS {
-		branches = append(branches, "lts")
-	}
-	return s.GetLatestReleasesByBranch(repoName, branches)
 }
 
 // GetAllReleases returns all GitHub releases for all repos (for the unified notes view).
@@ -401,5 +370,3 @@ func (s *Store) GetAllReleases() map[string][]models.RepoRelease {
 	return result
 }
 
-// fmt is used in error format strings
-var _ = fmt.Sprintf

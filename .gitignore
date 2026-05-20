@@ -1,2 +1,6 @@
 .DS_Store
 static/
+.claude/
+frontend/node_modules/
+/data/
+repos.yaml

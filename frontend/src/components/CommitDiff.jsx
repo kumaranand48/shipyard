@@ -1,6 +1,6 @@
 import React from 'react'
 import { ExternalLink } from 'lucide-react'
-import { extractLinearTickets, linearURL, formatRelativeTime } from '../lib/utils'
+import { extractTickets, formatRelativeTime } from '../lib/utils'
 
 export default function CommitDiff({ compare, loading, error }) {
   if (loading) {
@@ -23,7 +23,8 @@ export default function CommitDiff({ compare, loading, error }) {
 
   if (!compare) return null
 
-  const { ahead_by, commits = [], base_ref, head_ref } = compare
+  const { ahead_by, commits: rawCommits, base_ref, head_ref } = compare
+  const commits = rawCommits || []
 
   return (
     <div className="space-y-3">
@@ -44,7 +45,7 @@ export default function CommitDiff({ compare, loading, error }) {
           {commits.map((commit) => {
             const sha = commit.short_sha || (commit.sha || '').substring(0, 7)
             const firstLine = (commit.message || '').split('\n')[0]
-            const tickets = commit.linear_ids || extractLinearTickets(commit.message || '')
+            const tickets = commit.ticket_ids || extractTickets(commit.message || '')
             const date = commit.date ? formatRelativeTime(commit.date) : ''
 
             return (
@@ -63,16 +64,12 @@ export default function CommitDiff({ compare, loading, error }) {
                     <span className="text-xs text-gray-400">{commit.author}</span>
                     {date && <span className="text-xs text-gray-400">· {date}</span>}
                     {tickets.map((t) => (
-                      <a
+                      <span
                         key={t}
-                        href={linearURL(t)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs text-purple-600 hover:underline inline-flex items-center gap-0.5"
+                        className="text-xs text-purple-600 inline-flex items-center gap-0.5"
                       >
                         {t}
-                        <ExternalLink className="w-2.5 h-2.5" />
-                      </a>
+                      </span>
                     ))}
                   </div>
                 </div>

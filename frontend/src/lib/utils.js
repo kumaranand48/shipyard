@@ -35,17 +35,12 @@ export function shortSHA(sha) {
 }
 
 /**
- * Extract Linear ticket IDs (DOT-XXXX) from a string.
+ * Extract ticket IDs from a string using a configurable pattern.
+ * Falls back to matching common patterns like PROJ-123.
  */
-export function extractLinearTickets(text) {
+export function extractTickets(text) {
   if (!text) return []
-  const matches = text.match(/DOT-\d+/g)
+  // Match common project-ticket patterns (e.g. JIRA-123, DOT-456, PROJ-789)
+  const matches = text.match(/[A-Z]+-\d+/g)
   return matches ? [...new Set(matches)] : []
-}
-
-/**
- * Build a Linear issue URL.
- */
-export function linearURL(ticketId) {
-  return `https://linear.app/dotearth/issue/${ticketId}`
 }

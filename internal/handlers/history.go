@@ -5,21 +5,21 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/dotErth/release-orchestrator/internal/config"
-	ghclient "github.com/dotErth/release-orchestrator/internal/github"
-	"github.com/dotErth/release-orchestrator/internal/models"
-	"github.com/dotErth/release-orchestrator/internal/store"
+	"github.com/kumaranand48/shipyard/internal/config"
+	ghclient "github.com/kumaranand48/shipyard/internal/github"
+	"github.com/kumaranand48/shipyard/internal/models"
+	"github.com/kumaranand48/shipyard/internal/store"
 )
 
 type HistoryHandler struct {
 	github *ghclient.Client
-	org    string
 	repos  []config.RepoConfig
+	stages []config.StageConfig
 	store  *store.Store
 }
 
-func NewHistoryHandler(gh *ghclient.Client, org string, repos []config.RepoConfig, st *store.Store) *HistoryHandler {
-	return &HistoryHandler{github: gh, org: org, repos: repos, store: st}
+func NewHistoryHandler(gh *ghclient.Client, repos []config.RepoConfig, stages []config.StageConfig, st *store.Store) *HistoryHandler {
+	return &HistoryHandler{github: gh, repos: repos, stages: stages, store: st}
 }
 
 func (h *HistoryHandler) HandleHistory(w http.ResponseWriter, r *http.Request) {
@@ -31,23 +31,16 @@ func (h *HistoryHandler) HandleHistory(w http.ResponseWriter, r *http.Request) {
 			Label: rc.Label,
 		}
 
-		stages := []struct{ name, source, target string }{
-			{"dev-to-staging", "development", "staging"},
-			{"staging-to-main", "staging", "main"},
-			{"main-to-lts", "main", "lts"},
-		}
-
-		for _, s := range stages {
-			key := rc.Name + "/" + s.name
+		for _, s := range h.stages {
+			key := rc.Name + "/" + s.Name
 			entries := h.store.GetHistory(key)
-			// Sort newest first
 			sort.Slice(entries, func(i, j int) bool {
 				return entries[i].MergedAt.After(entries[j].MergedAt)
 			})
 			rh.Stages = append(rh.Stages, models.StageHistory{
-				Stage:    s.name,
-				Source:   s.source,
-				Target:   s.target,
+				Stage:    s.Name,
+				Source:   s.Source,
+				Target:   s.Target,
 				Releases: entries,
 			})
 		}
@@ -59,7 +52,6 @@ func (h *HistoryHandler) HandleHistory(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(results)
 }
 
-// HandleAllReleases returns all GitHub releases across all repos for the unified notes view.
 func (h *HistoryHandler) HandleAllReleases(w http.ResponseWriter, r *http.Request) {
 	allReleases := h.store.GetAllReleases()
 

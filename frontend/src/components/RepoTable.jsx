@@ -17,7 +17,7 @@ import HotfixModal from './HotfixModal'
 import DriftWarning from './DriftWarning'
 import QuickLinks from './QuickLinks'
 
-export default function RepoTable({ repos, loading, error, onRefresh, onOptimisticPR }) {
+export default function RepoTable({ repos, stages, loading, error, onRefresh, onOptimisticPR }) {
   const [promoteModal, setPromoteModal] = useState(null) // { repo, stage }
   const [hotfixModal, setHotfixModal] = useState(null) // { repo }
 
@@ -67,6 +67,8 @@ export default function RepoTable({ repos, loading, error, onRefresh, onOptimist
     )
   }
 
+  const stageColumns = stages || []
+
   return (
     <TooltipProvider>
       <div className="rounded-lg border border-gray-200 overflow-hidden bg-white">
@@ -74,9 +76,11 @@ export default function RepoTable({ repos, loading, error, onRefresh, onOptimist
           <TableHeader>
             <TableRow className="bg-gray-50">
               <TableHead className="w-40">Repo</TableHead>
-              <TableHead>Dev → Staging</TableHead>
-              <TableHead>Staging → Main</TableHead>
-              <TableHead>Main → LTS</TableHead>
+              {stageColumns.map((s) => (
+                <TableHead key={s.name}>
+                  {capitalize(s.source)} → {capitalize(s.target)}
+                </TableHead>
+              ))}
               <TableHead className="w-28">Health</TableHead>
               <TableHead className="w-32">Actions</TableHead>
             </TableRow>
@@ -86,6 +90,7 @@ export default function RepoTable({ repos, loading, error, onRefresh, onOptimist
               <RepoRow
                 key={repo.name}
                 repo={repo}
+                stageColumns={stageColumns}
                 onPromote={(stage) =>
                   setPromoteModal({ repo, stage })
                 }
@@ -127,11 +132,8 @@ export default function RepoTable({ repos, loading, error, onRefresh, onOptimist
   )
 }
 
-function RepoRow({ repo, onPromote, onHotfix }) {
+function RepoRow({ repo, stageColumns, onPromote, onHotfix }) {
   const stages = repo.stages || {}
-  const devStage = stages['dev-to-staging']
-  const stagingStage = stages['staging-to-main']
-  const ltsStage = stages['main-to-lts']
 
   // Overall health: take the worst status across branches
   const allWorkflowStatuses = Object.values(stages).map(
@@ -145,48 +147,26 @@ function RepoRow({ repo, onPromote, onHotfix }) {
       <TableCell>
         <div className="flex flex-col gap-0.5">
           <span className="font-medium text-sm text-gray-900">{repo.label}</span>
-          {repo.drift_warnings?.filter(w => !(w.head === 'main' && w.base === 'lts')).length > 0 && (
-            <DriftWarning warnings={repo.drift_warnings.filter(w => !(w.head === 'main' && w.base === 'lts'))} />
+          {repo.drift_warnings?.length > 0 && (
+            <DriftWarning warnings={repo.drift_warnings} />
           )}
           <QuickLinks repo={repo} />
         </div>
       </TableCell>
 
-      {/* Dev → Staging */}
-      <TableCell>
-        <PromotionCell
-          stage={devStage}
-          repo={repo}
-          onPromote={(stage) => onPromote(stage)}
-        />
-      </TableCell>
-
-      {/* Staging → Main */}
-      <TableCell>
-        <PromotionCell
-          stage={stagingStage}
-          repo={repo}
-          onPromote={(stage) => onPromote(stage)}
-        />
-      </TableCell>
-
-      {/* Main → LTS */}
-      <TableCell>
-        {repo.has_lts ? (
-          <PromotionCell
-            stage={ltsStage}
-            repo={repo}
-            onPromote={(stage) => onPromote(stage)}
-          />
-        ) : (
-          <Tooltip>
-            <TooltipTrigger>
-              <span className="text-xs text-gray-300">No LTS</span>
-            </TooltipTrigger>
-            <TooltipContent>This repo does not have an lts branch</TooltipContent>
-          </Tooltip>
-        )}
-      </TableCell>
+      {/* Dynamic stage columns */}
+      {stageColumns.map((sc) => {
+        const stageData = stages[sc.name]
+        return (
+          <TableCell key={sc.name}>
+            <PromotionCell
+              stage={stageData}
+              repo={repo}
+              onPromote={(stage) => onPromote(stage)}
+            />
+          </TableCell>
+        )
+      })}
 
       {/* Health */}
       <TableCell>
@@ -207,6 +187,11 @@ function RepoRow({ repo, onPromote, onHotfix }) {
       </TableCell>
     </TableRow>
   )
+}
+
+function capitalize(s) {
+  if (!s) return ''
+  return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
 function HealthBadge({ status }) {

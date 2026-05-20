@@ -1,0 +1,49 @@
+# Shipyard — Repository Configuration
+#
+# Copy this file to repos.yaml and customize for your organization.
+# Set REPOS_CONFIG env var to point to your config file path.
+# Default path: /etc/shipyard/repos.yaml
+
+# Optional: configure ticket extraction from commit messages.
+# If set, Shipyard will extract ticket IDs from commit messages and
+# link them in PR bodies and the commit diff view.
+ticket:
+  # Regex pattern to match ticket IDs in commit messages.
+  # Examples:
+  #   "JIRA-\\d+"         — matches JIRA-123
+  #   "PROJ-\\d+"         — matches PROJ-456
+  #   "#\\d+"             — matches #789 (GitHub issues)
+  pattern: "PROJ-\\d+"
+
+  # URL template for linking tickets. Use {ticket} as placeholder.
+  # Examples:
+  #   "https://linear.app/myteam/issue/{ticket}"
+  #   "https://myorg.atlassian.net/browse/{ticket}"
+  #   "https://github.com/myorg/myrepo/issues/{ticket}"
+  url_template: "https://linear.app/myteam/issue/{ticket}"
+
+# List of repositories to manage.
+repos:
+  - name: my-frontend
+    label: Frontend App
+    github_path: my-org/my-frontend
+    monitor_workflow: pipeline.yml
+    namespaces:
+      development: my-app-dev
+      staging: my-app-staging
+    environment_urls:
+      development: https://dev.example.com
+      staging: https://staging.example.com
+      main: https://app.example.com
+
+  - name: my-api
+    label: API Server
+    github_path: my-org/my-api
+    monitor_workflow: deploy.yml
+    namespaces:
+      development: my-app-dev
+      staging: my-app-staging
+    environment_urls:
+      development: https://api.dev.example.com
+      staging: https://api.staging.example.com
+      main: https://api.example.com

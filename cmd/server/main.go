@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"net/http"
 	"os"
@@ -9,13 +10,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/dotErth/release-orchestrator/internal/auth"
-	awsclient "github.com/dotErth/release-orchestrator/internal/aws"
-	"github.com/dotErth/release-orchestrator/internal/config"
-	ghclient "github.com/dotErth/release-orchestrator/internal/github"
-	"github.com/dotErth/release-orchestrator/internal/handlers"
-	k8sclient "github.com/dotErth/release-orchestrator/internal/k8s"
-	"github.com/dotErth/release-orchestrator/internal/store"
+	"github.com/kumaranand48/shipyard/internal/auth"
+	"github.com/kumaranand48/shipyard/internal/config"
+	ghclient "github.com/kumaranand48/shipyard/internal/github"
+	"github.com/kumaranand48/shipyard/internal/handlers"
+	k8sclient "github.com/kumaranand48/shipyard/internal/k8s"
+	"github.com/kumaranand48/shipyard/internal/store"
 )
 
 func main() {
@@ -45,8 +45,8 @@ func main() {
 		cacheDir = "/data/cache"
 	}
 	st := store.New(cacheDir)
-	st.Load(cfg.Repos)
-	go st.StartBackgroundSync(gh, cfg.GitHubOrg, cfg.Repos)
+	st.Load(cfg.Repos, cfg.Stages)
+	go st.StartBackgroundSync(gh, cfg.Repos, cfg.Stages)
 
 	googleOAuth := auth.NewGoogleOAuth(
 		cfg.GoogleClientID,
@@ -57,12 +57,10 @@ func main() {
 		cfg.SessionSecret,
 	)
 	authHandler := handlers.NewAuthHandler(googleOAuth)
-	repoHandler := handlers.NewRepoHandler(gh, k8s, cfg.GitHubOrg, cfg.Repos, st)
-	hotfixHandler := handlers.NewHotfixHandler(gh, cfg.GitHubOrg)
-	activityHandler := handlers.NewActivityHandler(gh, cfg.GitHubOrg, cfg.Repos)
-	historyHandler := handlers.NewHistoryHandler(gh, cfg.GitHubOrg, cfg.Repos, st)
-	amplifyClient := awsclient.NewAmplifyClient("d2u230q4xhpjm2", "us-east-1", "arn:aws:iam::782089075377:role/ReleaseOrchestratorAmplifyAccess")
-	gardenPartyHandler := handlers.NewGardenPartyHandler(amplifyClient)
+	repoHandler := handlers.NewRepoHandler(gh, k8s, cfg.Repos, cfg.Stages, st, cfg.Ticket)
+	hotfixHandler := handlers.NewHotfixHandler(gh, cfg.Repos, cfg.Ticket)
+	activityHandler := handlers.NewActivityHandler(gh, cfg.Repos, cfg.Stages)
+	historyHandler := handlers.NewHistoryHandler(gh, cfg.Repos, cfg.Stages, st)
 
 	r := chi.NewRouter()
 
@@ -70,7 +68,7 @@ func main() {
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeaders)
-	r.Use(limitRequestBody(64 * 1024)) // 64KB — no legitimate request body needs more
+	r.Use(limitRequestBody(64 * 1024))
 
 	// Health check — unauthenticated, for K8s probes only
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +81,15 @@ func main() {
 	r.Get("/auth/google", authHandler.HandleLogin)
 	r.Get("/auth/callback", authHandler.HandleCallback)
 	r.Post("/auth/logout", authHandler.HandleLogout)
+
+	// Dev-only: bypass OAuth for local testing (only when SESSION_SECRET starts with "local")
+	if strings.HasPrefix(cfg.SessionSecret, "local") {
+		r.Get("/dev/login", func(w http.ResponseWriter, r *http.Request) {
+			auth.CreateSession(w, "dev@localhost", "Local Dev", cfg.SessionSecret)
+			http.Redirect(w, r, "/", http.StatusTemporaryRedirect)
+		})
+		log.Println("DEV MODE: /dev/login endpoint enabled (bypass OAuth)")
+	}
 
 	allowedUsers := make(map[string]bool, len(cfg.AllowedUsers))
 	for _, u := range cfg.AllowedUsers {
@@ -108,9 +115,10 @@ func main() {
 		r.Get("/api/activity", activityHandler.HandleActivity)
 		r.Get("/api/history", historyHandler.HandleHistory)
 		r.Get("/api/releases", historyHandler.HandleAllReleases)
-		r.Get("/api/gardenparty/info", gardenPartyHandler.HandleGetInfo)
-		r.Post("/api/gardenparty/update", gardenPartyHandler.HandleUpdate)
-		r.Get("/api/gardenparty/status", gardenPartyHandler.HandleGetBuildStatus)
+		r.Get("/api/config/stages", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(cfg.Stages)
+		})
 	})
 
 	staticDir := "./static"
@@ -125,7 +133,7 @@ func main() {
 	}
 
 	addr := ":8080"
-	log.Printf("Release Orchestrator starting on %s", addr)
+	log.Printf("Shipyard starting on %s", addr)
 	if err := http.ListenAndServe(addr, r); err != nil {
 		log.Fatalf("server error: %v", err)
 	}
@@ -151,8 +159,6 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		// Same-origin SPA: no external scripts, styles, or connections needed.
-		// unsafe-inline is required by Vite's React build (inline event handlers).
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; "+
 				"script-src 'self' 'unsafe-inline'; "+

@@ -16,7 +16,6 @@ import RepoTable from './RepoTable'
 import ReleaseHistory from './ReleaseHistory'
 import ActivityFeed from './ActivityFeed'
 import ReleaseNotes from './ReleaseNotes'
-import GardenPartyCard from './GardenPartyCard'
 import AllReleaseNotes from './AllReleaseNotes'
 import { get } from '../api/client'
 
@@ -32,6 +31,7 @@ export default function Dashboard({ user, onLogout }) {
   const [activeNav, setActiveNav] = useState('releases')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [repos, setRepos] = useState([])
+  const [stages, setStages] = useState([])
   const [reposLoading, setReposLoading] = useState(true)
   const [reposError, setReposError] = useState(null)
   const [lastRefresh, setLastRefresh] = useState(new Date())
@@ -66,6 +66,13 @@ export default function Dashboard({ user, onLogout }) {
         return { ...repo, stages }
       })
     )
+  }, [])
+
+  // Fetch stages config once
+  useEffect(() => {
+    get('/api/config/stages')
+      .then((data) => setStages(data || []))
+      .catch(() => {})
   }, [])
 
   // Initial load
@@ -126,9 +133,9 @@ export default function Dashboard({ user, onLogout }) {
               </div>
               <div>
                 <h1 className="text-base font-bold text-gray-900 leading-tight">
-                  Release Orchestrator
+                  Shipyard
                 </h1>
-                <p className="text-xs text-gray-500 leading-tight">dotErth</p>
+                <p className="text-xs text-gray-500 leading-tight">Release Management</p>
               </div>
             </div>
           </div>
@@ -219,7 +226,10 @@ export default function Dashboard({ user, onLogout }) {
                 <div>
                   <h2 className="text-xl font-semibold text-gray-900">Releases</h2>
                   <p className="text-sm text-gray-500">
-                    Manage promotions across development → staging → main → lts
+                    Manage promotions across{' '}
+                    {stages.length > 0
+                      ? [...new Set(stages.flatMap((s) => [s.source, s.target]))].join(' → ')
+                      : 'your configured stages'}
                   </p>
                 </div>
                 <Button
@@ -236,13 +246,12 @@ export default function Dashboard({ user, onLogout }) {
 
               <RepoTable
                 repos={repos}
+                stages={stages}
                 loading={reposLoading}
                 error={reposError}
                 onRefresh={fetchRepos}
                 onOptimisticPR={applyOptimisticPR}
               />
-
-              <GardenPartyCard />
 
               <ReleaseNotes repos={repos} />
             </>

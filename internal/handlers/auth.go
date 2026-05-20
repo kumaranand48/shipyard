@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/dotErth/release-orchestrator/internal/auth"
-	"github.com/dotErth/release-orchestrator/internal/models"
+	"github.com/kumaranand48/shipyard/internal/auth"
+	"github.com/kumaranand48/shipyard/internal/models"
 )
 
 // AuthHandler handles all authentication-related routes.

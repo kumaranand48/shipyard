@@ -8,36 +8,32 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dotErth/release-orchestrator/internal/config"
-	ghclient "github.com/dotErth/release-orchestrator/internal/github"
-	"github.com/dotErth/release-orchestrator/internal/models"
+	"github.com/kumaranand48/shipyard/internal/config"
+	ghclient "github.com/kumaranand48/shipyard/internal/github"
+	"github.com/kumaranand48/shipyard/internal/models"
 )
 
 const activityCacheTTL = 5 * time.Minute
 
-// ActivityHandler handles the activity feed endpoint.
 type ActivityHandler struct {
-	github     *ghclient.Client
-	org        string
-	repos      []config.RepoConfig
-	cacheMu    sync.RWMutex
-	cache      []models.ActivityEvent
+	github      *ghclient.Client
+	repos       []config.RepoConfig
+	stages      []config.StageConfig
+	cacheMu     sync.RWMutex
+	cache       []models.ActivityEvent
 	cacheExpiry time.Time
 }
 
-// NewActivityHandler creates a new ActivityHandler.
-func NewActivityHandler(gh *ghclient.Client, org string, repos []config.RepoConfig) *ActivityHandler {
+func NewActivityHandler(gh *ghclient.Client, repos []config.RepoConfig, stages []config.StageConfig) *ActivityHandler {
 	return &ActivityHandler{
 		github: gh,
-		org:    org,
 		repos:  repos,
+		stages: stages,
 	}
 }
 
-// HandleActivity returns the activity feed.
 func (h *ActivityHandler) HandleActivity(w http.ResponseWriter, r *http.Request) {
 	events := h.getEvents()
-
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(events)
 }
@@ -51,7 +47,6 @@ func (h *ActivityHandler) getEvents() []models.ActivityEvent {
 	}
 	h.cacheMu.RUnlock()
 
-	// Refresh
 	events := h.fetchEvents()
 
 	h.cacheMu.Lock()
@@ -62,7 +57,22 @@ func (h *ActivityHandler) getEvents() []models.ActivityEvent {
 	return events
 }
 
-var releaseBranches = []string{"development", "staging", "main", "lts"}
+// releaseBranches returns the unique set of branches from configured stages.
+func (h *ActivityHandler) releaseBranches() []string {
+	seen := make(map[string]bool)
+	var branches []string
+	for _, s := range h.stages {
+		if !seen[s.Source] {
+			seen[s.Source] = true
+			branches = append(branches, s.Source)
+		}
+		if !seen[s.Target] {
+			seen[s.Target] = true
+			branches = append(branches, s.Target)
+		}
+	}
+	return branches
+}
 
 func (h *ActivityHandler) fetchEvents() []models.ActivityEvent {
 	var (
@@ -75,9 +85,7 @@ func (h *ActivityHandler) fetchEvents() []models.ActivityEvent {
 		wg.Add(1)
 		go func(rc config.RepoConfig) {
 			defer wg.Done()
-
 			repoEvents := h.fetchRepoEvents(rc)
-
 			mu.Lock()
 			events = append(events, repoEvents...)
 			mu.Unlock()
@@ -86,12 +94,10 @@ func (h *ActivityHandler) fetchEvents() []models.ActivityEvent {
 
 	wg.Wait()
 
-	// Sort chronologically, newest first
 	sort.Slice(events, func(i, j int) bool {
 		return events[i].Timestamp.After(events[j].Timestamp)
 	})
 
-	// Limit to 50 events
 	if len(events) > 50 {
 		events = events[:50]
 	}
@@ -101,9 +107,9 @@ func (h *ActivityHandler) fetchEvents() []models.ActivityEvent {
 
 func (h *ActivityHandler) fetchRepoEvents(rc config.RepoConfig) []models.ActivityEvent {
 	var events []models.ActivityEvent
+	branches := h.releaseBranches()
 
-	// Workflow run events
-	runs, err := h.github.ListRecentWorkflowRuns(h.org, rc.Name, rc.MonitorWorkflow, releaseBranches, 5)
+	runs, err := h.github.ListRecentWorkflowRuns(rc.Owner(), rc.Repo(), rc.MonitorWorkflow, branches, 5)
 	if err == nil {
 		for _, run := range runs {
 			eventType := ""
@@ -131,10 +137,8 @@ func (h *ActivityHandler) fetchRepoEvents(rc config.RepoConfig) []models.Activit
 		}
 	}
 
-	// PR events (created and merged)
-	for _, branch := range releaseBranches {
-		// Open PRs targeting this branch
-		prs, err := h.github.GetPRs(h.org, rc.Name, branch, "")
+	for _, branch := range branches {
+		prs, err := h.github.GetPRs(rc.Owner(), rc.Repo(), branch, "")
 		if err == nil {
 			for _, pr := range prs {
 				events = append(events, models.ActivityEvent{
@@ -150,8 +154,7 @@ func (h *ActivityHandler) fetchRepoEvents(rc config.RepoConfig) []models.Activit
 			}
 		}
 
-		// Merged PRs
-		merged, err := h.github.GetMergedPRs(h.org, rc.Name, branch, 5)
+		merged, err := h.github.GetMergedPRs(rc.Owner(), rc.Repo(), branch, 5)
 		if err == nil {
 			for _, pr := range merged {
 				if pr.MergedAt == nil {

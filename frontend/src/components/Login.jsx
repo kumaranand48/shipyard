@@ -29,17 +29,17 @@ export default function Login() {
           </div>
           <div>
             <CardTitle className="text-2xl font-bold text-gray-900">
-              Release Orchestrator
+              Shipyard
             </CardTitle>
             <CardDescription className="text-gray-500 mt-1">
-              dotErth Internal Tool
+              Release Management
             </CardDescription>
           </div>
         </CardHeader>
 
         <CardContent className="space-y-6 pt-6">
           <p className="text-sm text-gray-600 text-center">
-            Manage and promote releases across all dotErth repositories
+            Manage and promote releases across your repositories
             through the{' '}
             <span className="font-medium text-gray-800">
               development → staging → main → lts
@@ -79,7 +79,7 @@ export default function Login() {
           </Button>
 
           <p className="text-xs text-gray-400 text-center">
-            Access is restricted to authorised dotErth team members.
+            Access is restricted to authorized team members.
           </p>
         </CardContent>
       </Card>

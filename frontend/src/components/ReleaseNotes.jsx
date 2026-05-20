@@ -6,8 +6,7 @@ import { marked } from 'marked'
 marked.setOptions({ breaks: true, gfm: true })
 
 export default function ReleaseNotes({ repos }) {
-  const repo = repos?.find((r) => r.name === 'ai-3d-sandbox')
-  if (!repo) return null
+  if (!repos || repos.length === 0) return null
 
   return (
     <div className="rounded-lg border border-gray-200 bg-white overflow-hidden">
@@ -15,30 +14,32 @@ export default function ReleaseNotes({ repos }) {
         <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
           <FileText className="w-4 h-4 text-gray-500" />
           Release Notes
-          <span className="text-xs font-normal text-gray-400">Stem Studio</span>
         </h3>
         <p className="text-xs text-gray-400 mt-0.5">Latest GitHub releases per branch</p>
       </div>
-      <div className="p-4">
-        <RepoReleaseNotes repo={repo} />
+      <div className="p-4 space-y-6">
+        {repos.map((repo) => (
+          <RepoReleaseNotes key={repo.name} repo={repo} />
+        ))}
       </div>
     </div>
   )
 }
 
 function RepoReleaseNotes({ repo }) {
-  const branches = ['development', 'staging', 'main']
-  if (repo.has_lts) branches.push('lts')
   const releases = repo.latest_releases || {}
+  const branches = Object.keys(releases)
+
+  if (branches.length === 0) return null
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      {branches.map((branch) => {
-        const rel = releases[branch]
-        return (
-          <BranchReleaseCard key={branch} branch={branch} release={rel} />
-        )
-      })}
+    <div>
+      <h4 className="text-xs font-semibold text-gray-600 mb-2">{repo.label || repo.name}</h4>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {branches.map((branch) => (
+          <BranchReleaseCard key={branch} branch={branch} release={releases[branch]} />
+        ))}
+      </div>
     </div>
   )
 }

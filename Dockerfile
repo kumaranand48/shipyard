@@ -14,16 +14,16 @@ RUN apk add --no-cache git
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o /release-orchestrator ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o /shipyard ./cmd/server
 
 # --- Stage 3: Runtime image ---
 FROM alpine:3.19
 RUN apk add --no-cache ca-certificates tzdata && \
     addgroup -g 1000 app && adduser -u 1000 -G app -D app
 WORKDIR /app
-COPY --from=backend-build /release-orchestrator .
+COPY --from=backend-build /shipyard .
 COPY --from=frontend-build /app/frontend/dist ./static
-RUN chown -R app:app /app
+RUN mkdir -p /etc/shipyard && chown -R app:app /app /etc/shipyard
 USER app
 EXPOSE 8080
-ENTRYPOINT ["/app/release-orchestrator"]
+ENTRYPOINT ["/app/shipyard"]

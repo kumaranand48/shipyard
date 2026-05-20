@@ -12,45 +12,44 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/dotErth/release-orchestrator/internal/auth"
-	"github.com/dotErth/release-orchestrator/internal/config"
-	ghclient "github.com/dotErth/release-orchestrator/internal/github"
-	"github.com/dotErth/release-orchestrator/internal/k8s"
-	"github.com/dotErth/release-orchestrator/internal/models"
-	"github.com/dotErth/release-orchestrator/internal/store"
+	"github.com/kumaranand48/shipyard/internal/auth"
+	"github.com/kumaranand48/shipyard/internal/config"
+	ghclient "github.com/kumaranand48/shipyard/internal/github"
+	"github.com/kumaranand48/shipyard/internal/k8s"
+	"github.com/kumaranand48/shipyard/internal/models"
+	"github.com/kumaranand48/shipyard/internal/store"
 )
-
-// Pipeline stages in order
-var stageOrder = []struct {
-	Name   string
-	Source string
-	Target string
-}{
-	{"dev-to-staging", "development", "staging"},
-	{"staging-to-main", "staging", "main"},
-	{"main-to-lts", "main", "lts"},
-}
-
-var linearTicketRe = regexp.MustCompile(`DOT-\d+`)
 
 // RepoHandler handles repository-related API routes.
 type RepoHandler struct {
-	github *ghclient.Client
-	k8s    *k8s.Client
-	org    string
-	repos  []config.RepoConfig
-	store  *store.Store
+	github    *ghclient.Client
+	k8s       *k8s.Client
+	repos     []config.RepoConfig
+	stages    []config.StageConfig
+	store     *store.Store
+	ticketRe  *regexp.Regexp
+	ticketURL string // template with {ticket} placeholder
 }
 
 // NewRepoHandler creates a new RepoHandler.
-func NewRepoHandler(gh *ghclient.Client, k8sClient *k8s.Client, org string, repos []config.RepoConfig, st *store.Store) *RepoHandler {
-	return &RepoHandler{
-		github: gh,
-		k8s:    k8sClient,
-		org:    org,
-		repos:  repos,
-		store:  st,
+func NewRepoHandler(gh *ghclient.Client, k8sClient *k8s.Client, repos []config.RepoConfig, stages []config.StageConfig, st *store.Store, ticket config.TicketConfig) *RepoHandler {
+	h := &RepoHandler{
+		github:    gh,
+		k8s:       k8sClient,
+		repos:     repos,
+		stages:    stages,
+		store:     st,
+		ticketURL: ticket.URLTemplate,
 	}
+	if ticket.Pattern != "" {
+		re, err := regexp.Compile(ticket.Pattern)
+		if err != nil {
+			log.Printf("WARNING: invalid ticket pattern %q — ticket extraction disabled: %v", ticket.Pattern, err)
+		} else {
+			h.ticketRe = re
+		}
+	}
+	return h
 }
 
 // HandleListRepos returns status for all repositories.
@@ -81,7 +80,7 @@ func (h *RepoHandler) HandleListRepos(w http.ResponseWriter, r *http.Request) {
 // HandleGetRepo returns detailed status for a single repository.
 func (h *RepoHandler) HandleGetRepo(w http.ResponseWriter, r *http.Request) {
 	repoName := chi.URLParam(r, "repo")
-	rc, ok := config.GetRepoByName(repoName)
+	rc, ok := config.GetRepoByName(h.repos, repoName)
 	if !ok {
 		writeError(w, http.StatusNotFound, "repository not found")
 		return
@@ -95,7 +94,7 @@ func (h *RepoHandler) HandleGetRepo(w http.ResponseWriter, r *http.Request) {
 // HandlePromote creates a PR for the next promotion stage.
 func (h *RepoHandler) HandlePromote(w http.ResponseWriter, r *http.Request) {
 	repoName := chi.URLParam(r, "repo")
-	rc, ok := config.GetRepoByName(repoName)
+	rc, ok := config.GetRepoByName(h.repos, repoName)
 	if !ok {
 		writeError(w, http.StatusNotFound, "repository not found")
 		return
@@ -109,7 +108,7 @@ func (h *RepoHandler) HandlePromote(w http.ResponseWriter, r *http.Request) {
 
 	// Find the stage
 	var stageSource, stageTarget string
-	for _, s := range stageOrder {
+	for _, s := range h.stages {
 		if s.Name == req.Stage {
 			stageSource = s.Source
 			stageTarget = s.Target
@@ -117,16 +116,14 @@ func (h *RepoHandler) HandlePromote(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if stageSource == "" {
-		writeError(w, http.StatusBadRequest, "invalid stage: must be dev-to-staging, staging-to-main, or main-to-lts")
+		writeError(w, http.StatusBadRequest, "invalid stage")
 		return
 	}
 
-	// For main-to-lts, verify LTS branch exists
-	if req.Stage == "main-to-lts" {
-		if !h.github.BranchExists(h.org, rc.Name, "lts") {
-			writeError(w, http.StatusBadRequest, "lts branch does not exist in this repository")
-			return
-		}
+	// Verify target branch exists
+	if !h.github.BranchExists(rc.Owner(), rc.Repo(), stageTarget) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("%s branch does not exist in this repository", stageTarget))
+		return
 	}
 
 	// Check if promotion is blocked
@@ -137,19 +134,18 @@ func (h *RepoHandler) HandlePromote(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build PR body with commit list
-	compare, err := h.github.CompareBranches(h.org, rc.Name, stageTarget, stageSource)
-	prBody := buildPRBody(rc.Label, stageSource, stageTarget, compare, err)
+	compare, err := h.github.CompareBranches(rc.Owner(), rc.Repo(), stageTarget, stageSource)
+	prBody := h.buildPRBody(rc.Label, stageSource, stageTarget, compare, err)
 
 	// Create the PR
 	title := fmt.Sprintf("[Promote] %s — %s → %s", rc.Label, stageSource, stageTarget)
-	created, err := h.github.CreatePR(h.org, rc.Name, title, prBody, stageSource, stageTarget)
+	created, err := h.github.CreatePR(rc.Owner(), rc.Repo(), title, prBody, stageSource, stageTarget)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create PR")
 		return
 	}
 
-	// Bust the PR list cache so the next /api/repos call sees the new PR immediately
-	h.github.InvalidatePRListCache(h.org, rc.Name, stageTarget, stageSource)
+	h.github.InvalidatePRListCache(rc.Owner(), rc.Repo(), stageTarget, stageSource)
 
 	userEmail := "unknown"
 	if u := auth.GetUser(r); u != nil {
@@ -166,39 +162,32 @@ func (h *RepoHandler) HandlePromote(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// allowedBranches is the fixed set of release branches this tool operates on.
-var allowedBranches = map[string]bool{
-	"development": true,
-	"staging":     true,
-	"main":        true,
-	"lts":         true,
-}
-
 // HandleCompare returns the commit diff between two branches.
-// base and head are validated against the fixed release branch allowlist.
 func (h *RepoHandler) HandleCompare(w http.ResponseWriter, r *http.Request) {
 	repoName := chi.URLParam(r, "repo")
 	base := chi.URLParam(r, "base")
 	head := chi.URLParam(r, "head")
 
-	rc, ok := config.GetRepoByName(repoName)
+	rc, ok := config.GetRepoByName(h.repos, repoName)
 	if !ok {
 		writeError(w, http.StatusNotFound, "repository not found")
 		return
 	}
 
+	// Validate against configured branches
+	allowedBranches := h.allowedBranchSet()
 	if !allowedBranches[base] || !allowedBranches[head] {
-		writeError(w, http.StatusBadRequest, "base and head must be release branches: development, staging, main, lts")
+		writeError(w, http.StatusBadRequest, "base and head must be configured release branches")
 		return
 	}
 
-	compare, err := h.github.CompareBranches(h.org, rc.Name, base, head)
+	compare, err := h.github.CompareBranches(rc.Owner(), rc.Repo(), base, head)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "comparison failed")
 		return
 	}
 
-	result := buildCompareResult(compare, base, head)
+	result := h.buildCompareResult(compare, base, head)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
 }
@@ -206,13 +195,13 @@ func (h *RepoHandler) HandleCompare(w http.ResponseWriter, r *http.Request) {
 // HandleGetBranches returns the branches for a repository.
 func (h *RepoHandler) HandleGetBranches(w http.ResponseWriter, r *http.Request) {
 	repoName := chi.URLParam(r, "repo")
-	rc, ok := config.GetRepoByName(repoName)
+	rc, ok := config.GetRepoByName(h.repos, repoName)
 	if !ok {
 		writeError(w, http.StatusNotFound, "repository not found")
 		return
 	}
 
-	branches, err := h.github.GetBranches(h.org, rc.Name)
+	branches, err := h.github.GetBranches(rc.Owner(), rc.Repo())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get branches")
 		return
@@ -231,15 +220,26 @@ func (h *RepoHandler) HandleGetBranches(w http.ResponseWriter, r *http.Request) 
 	json.NewEncoder(w).Encode(result)
 }
 
+// allowedBranchSet returns a set of all branches referenced in the configured stages.
+func (h *RepoHandler) allowedBranchSet() map[string]bool {
+	allowed := make(map[string]bool)
+	for _, s := range h.stages {
+		allowed[s.Source] = true
+		allowed[s.Target] = true
+	}
+	return allowed
+}
+
 // --- internal helpers ---
 
 func (h *RepoHandler) buildRepoStatus(rc config.RepoConfig) models.RepoStatus {
-	releaseBranches := []string{"development", "staging", "main"}
-
-	// Check for LTS branch
-	hasLTS := h.github.BranchExists(h.org, rc.Name, "lts")
-	if hasLTS {
-		releaseBranches = append(releaseBranches, "lts")
+	// Collect unique branches from stages
+	branchSet := h.allowedBranchSet()
+	var releaseBranches []string
+	for b := range branchSet {
+		if h.github.BranchExists(rc.Owner(), rc.Repo(), b) {
+			releaseBranches = append(releaseBranches, b)
+		}
 	}
 
 	// Gather branch HEAD SHAs in parallel
@@ -250,7 +250,7 @@ func (h *RepoHandler) buildRepoStatus(rc config.RepoConfig) models.RepoStatus {
 		shaWG.Add(1)
 		go func(b string) {
 			defer shaWG.Done()
-			sha, err := h.github.GetBranchHead(h.org, rc.Name, b)
+			sha, err := h.github.GetBranchHead(rc.Owner(), rc.Repo(), b)
 			shaMu.Lock()
 			if err == nil {
 				branchSHAs[b] = sha
@@ -265,24 +265,26 @@ func (h *RepoHandler) buildRepoStatus(rc config.RepoConfig) models.RepoStatus {
 	var stageMu sync.Mutex
 	var stageWG sync.WaitGroup
 
-	for _, s := range stageOrder {
-		// Skip LTS stage if no LTS branch
-		if s.Target == "lts" && !hasLTS {
-			continue
+	for _, s := range h.stages {
+		// Skip stage if target branch doesn't exist
+		if _, exists := branchSHAs[s.Target]; !exists {
+			if _, sourceExists := branchSHAs[s.Source]; !sourceExists {
+				continue
+			}
 		}
 
 		stageWG.Add(1)
-		go func(stageName, source, target string) {
+		go func(stage config.StageConfig) {
 			defer stageWG.Done()
-			ss := h.buildStageStatus(rc, stageName, source, target, branchSHAs)
+			ss := h.buildStageStatus(rc, stage.Name, stage.Source, stage.Target, branchSHAs)
 			stageMu.Lock()
-			stages[stageName] = ss
+			stages[stage.Name] = ss
 			stageMu.Unlock()
-		}(s.Name, s.Source, s.Target)
+		}(s)
 	}
 	stageWG.Wait()
 
-	// Fetch GitHub releases from store (disk-cached, never stale)
+	// Fetch GitHub releases from store
 	latestReleasesMap := h.store.GetLatestReleasesByBranch(rc.Name, releaseBranches)
 	latestReleases := make(map[string]*models.RepoRelease)
 	for k, v := range latestReleasesMap {
@@ -290,7 +292,6 @@ func (h *RepoHandler) buildRepoStatus(rc config.RepoConfig) models.RepoStatus {
 		latestReleases[k] = &cp
 	}
 
-	// Compute drift warnings
 	driftWarnings := computeDriftWarnings(stages)
 
 	return models.RepoStatus{
@@ -301,7 +302,7 @@ func (h *RepoHandler) buildRepoStatus(rc config.RepoConfig) models.RepoStatus {
 		BranchSHAs:      branchSHAs,
 		DriftWarnings:   driftWarnings,
 		EnvironmentURLs: rc.EnvironmentURLs,
-		HasLTS:          hasLTS,
+		HasLTS:          branchSHAs["lts"] != "",
 		LatestReleases:  latestReleases,
 	}
 }
@@ -314,7 +315,7 @@ func (h *RepoHandler) buildStageStatus(rc config.RepoConfig, stageName, source, 
 	}
 
 	// Find open PRs
-	prs, err := h.github.GetPRs(h.org, rc.Name, target, source)
+	prs, err := h.github.GetPRs(rc.Owner(), rc.Repo(), target, source)
 	if err == nil && len(prs) > 0 {
 		pr := prs[0]
 		prInfo := &models.PRInfo{
@@ -324,8 +325,7 @@ func (h *RepoHandler) buildStageStatus(rc config.RepoConfig, stageName, source, 
 			Title:  pr.Title,
 			Author: pr.User.Login,
 		}
-		// Fetch files changed for this PR (best-effort)
-		if fc, add, del, ferr := h.github.GetPRFiles(h.org, rc.Name, pr.Number); ferr == nil {
+		if fc, add, del, ferr := h.github.GetPRFiles(rc.Owner(), rc.Repo(), pr.Number); ferr == nil {
 			prInfo.FilesChanged = fc
 			prInfo.Additions = add
 			prInfo.Deletions = del
@@ -333,21 +333,21 @@ func (h *RepoHandler) buildStageStatus(rc config.RepoConfig, stageName, source, 
 		ss.PR = prInfo
 	}
 
-	// Workflow health for the TARGET branch (post-merge deploy status)
+	// Workflow health for the TARGET branch
 	if _, ok := branchSHAs[target]; ok {
 		ss.WorkflowHealth = h.getWorkflowHealthForBranch(rc, target)
 	} else {
 		ss.WorkflowHealth = models.WorkflowHealth{Status: "unknown"}
 	}
 
-	// Workflow health for the SOURCE branch (pipeline currently running on source)
+	// Workflow health for the SOURCE branch
 	if _, ok := branchSHAs[source]; ok {
 		ss.SourceWorkflowHealth = h.getWorkflowHealthForBranch(rc, source)
 	} else {
 		ss.SourceWorkflowHealth = models.WorkflowHealth{Status: "unknown"}
 	}
 
-	// K8s health for the target namespace
+	// K8s health
 	if ns, ok := rc.Namespaces[target]; ok {
 		ph := h.k8s.GetPodHealth(ns)
 		ss.K8sHealth = models.K8sHealth{
@@ -361,56 +361,44 @@ func (h *RepoHandler) buildStageStatus(rc config.RepoConfig, stageName, source, 
 		ss.K8sHealth = models.K8sHealth{Status: "unknown"}
 	}
 
-	// Commits ahead (source ahead of target)
+	// Commits ahead
 	if _, hasSource := branchSHAs[source]; hasSource {
-		if compare, err := h.github.CompareBranches(h.org, rc.Name, target, source); err == nil {
+		if compare, err := h.github.CompareBranches(rc.Owner(), rc.Repo(), target, source); err == nil {
 			ss.CommitsAhead = compare.AheadBy
 		}
 	}
 
-	// Determine if blocked
 	ss.Blocked, ss.BlockReason = h.isPromotionBlocked(rc, stageName)
 
 	return ss
 }
 
-// isPromotionBlocked returns (blocked, reason) for a given promotion stage.
 func (h *RepoHandler) isPromotionBlocked(rc config.RepoConfig, stageName string) (bool, string) {
-	// dev-to-staging is never blocked by a prior stage
-	if stageName == "dev-to-staging" {
+	// Find the stage and its index
+	var stageIdx int = -1
+	for i, s := range h.stages {
+		if s.Name == stageName {
+			stageIdx = i
+			break
+		}
+	}
+
+	// First stage is never blocked by a prior stage
+	if stageIdx <= 0 {
 		return false, ""
 	}
 
-	// staging-to-main requires staging to be healthy
-	if stageName == "staging-to-main" {
-		wh := h.getWorkflowHealthForBranch(rc, "staging")
-		if wh.Status == "failure" {
-			return true, "staging workflow is failing"
-		}
-		if wh.Status == "unknown" {
-			return false, "" // allow when unknown, don't hard block
-		}
-		return false, ""
+	// Check that the source branch (which is the prior stage's target) is healthy
+	stage := h.stages[stageIdx]
+	wh := h.getWorkflowHealthForBranch(rc, stage.Source)
+	if wh.Status == "failure" {
+		return true, fmt.Sprintf("%s workflow is failing", stage.Source)
 	}
-
-	// main-to-lts requires main to be healthy
-	if stageName == "main-to-lts" {
-		wh := h.getWorkflowHealthForBranch(rc, "main")
-		if wh.Status == "failure" {
-			return true, "main workflow is failing"
-		}
-		return false, ""
-	}
-
 	return false, ""
 }
 
-func (h *RepoHandler) getWorkflowHealth(rc config.RepoConfig, branch, _ string) models.WorkflowHealth {
-	return h.getWorkflowHealthForBranch(rc, branch)
-}
-
 func (h *RepoHandler) getWorkflowHealthForBranch(rc config.RepoConfig, branch string) models.WorkflowHealth {
-	run, err := h.github.GetLatestWorkflowRun(h.org, rc.Name, rc.MonitorWorkflow, branch)
+	run, err := h.github.GetLatestWorkflowRun(rc.Owner(), rc.Repo(), rc.MonitorWorkflow, branch)
 	if err != nil || run == nil {
 		return models.WorkflowHealth{Status: "unknown"}
 	}
@@ -436,8 +424,7 @@ func (h *RepoHandler) getWorkflowHealthForBranch(rc config.RepoConfig, branch st
 		wh.CompletedAt = run.UpdatedAt.Format(time.RFC3339)
 	}
 
-	// Fetch jobs for this run (best-effort, cached 60s)
-	if jobs, jerr := h.github.GetWorkflowRunJobs(h.org, rc.Name, run.ID); jerr == nil {
+	if jobs, jerr := h.github.GetWorkflowRunJobs(rc.Owner(), rc.Repo(), run.ID); jerr == nil {
 		for _, j := range jobs {
 			dur := 0
 			if j.Status == "completed" && !j.CompletedAt.IsZero() && !j.StartedAt.IsZero() {
@@ -455,10 +442,10 @@ func (h *RepoHandler) getWorkflowHealthForBranch(rc config.RepoConfig, branch st
 	return wh
 }
 
-func buildPRBody(label, source, target string, compare *ghclient.CompareResult, compareErr error) string {
+func (h *RepoHandler) buildPRBody(label, source, target string, compare *ghclient.CompareResult, compareErr error) string {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("## Promote %s: `%s` → `%s`\n\n", label, source, target))
-	sb.WriteString("This PR was automatically created by the Release Orchestrator.\n\n")
+	sb.WriteString("This PR was automatically created by Shipyard.\n\n")
 
 	if compareErr != nil || compare == nil {
 		sb.WriteString("_Unable to fetch commit list._\n")
@@ -477,12 +464,15 @@ func buildPRBody(label, source, target string, compare *ghclient.CompareResult, 
 			msg := firstLine(commit.Commit.Message)
 			author := commit.Commit.Author.Name
 
-			// Find Linear ticket references
-			tickets := linearTicketRe.FindAllString(msg, -1)
 			ticketLinks := ""
-			if len(tickets) > 0 {
+			if h.ticketRe != nil {
+				tickets := h.ticketRe.FindAllString(msg, -1)
 				for _, t := range tickets {
-					ticketLinks += fmt.Sprintf(" [%s](https://linear.app/dotearth/issue/%s)", t, t)
+					if h.ticketURL != "" {
+						ticketLinks += fmt.Sprintf(" [%s](%s)", t, strings.ReplaceAll(h.ticketURL, "{ticket}", t))
+					} else {
+						ticketLinks += " " + t
+					}
 				}
 			}
 
@@ -490,17 +480,22 @@ func buildPRBody(label, source, target string, compare *ghclient.CompareResult, 
 		}
 		sb.WriteString("\n")
 
-		// Collect unique Linear IDs
-		allTickets := map[string]bool{}
-		for _, commit := range compare.Commits {
-			for _, t := range linearTicketRe.FindAllString(commit.Commit.Message, -1) {
-				allTickets[t] = true
+		if h.ticketRe != nil {
+			allTickets := map[string]bool{}
+			for _, commit := range compare.Commits {
+				for _, t := range h.ticketRe.FindAllString(commit.Commit.Message, -1) {
+					allTickets[t] = true
+				}
 			}
-		}
-		if len(allTickets) > 0 {
-			sb.WriteString("### Linear Tickets\n\n")
-			for t := range allTickets {
-				sb.WriteString(fmt.Sprintf("- [%s](https://linear.app/dotearth/issue/%s)\n", t, t))
+			if len(allTickets) > 0 {
+				sb.WriteString("### Tickets\n\n")
+				for t := range allTickets {
+					if h.ticketURL != "" {
+						sb.WriteString(fmt.Sprintf("- [%s](%s)\n", t, strings.ReplaceAll(h.ticketURL, "{ticket}", t)))
+					} else {
+						sb.WriteString(fmt.Sprintf("- %s\n", t))
+					}
+				}
 			}
 		}
 	}
@@ -508,7 +503,7 @@ func buildPRBody(label, source, target string, compare *ghclient.CompareResult, 
 	return sb.String()
 }
 
-func buildCompareResult(compare *ghclient.CompareResult, base, head string) models.CompareResult {
+func (h *RepoHandler) buildCompareResult(compare *ghclient.CompareResult, base, head string) models.CompareResult {
 	result := models.CompareResult{
 		AheadBy:  compare.AheadBy,
 		BehindBy: compare.BehindBy,
@@ -522,7 +517,10 @@ func buildCompareResult(compare *ghclient.CompareResult, base, head string) mode
 		if len(sha) > 7 {
 			shortSHA = sha[:7]
 		}
-		tickets := linearTicketRe.FindAllString(c.Commit.Message, -1)
+		var tickets []string
+		if h.ticketRe != nil {
+			tickets = h.ticketRe.FindAllString(c.Commit.Message, -1)
+		}
 
 		ci := models.CommitInfo{
 			SHA:       sha,
@@ -531,7 +529,7 @@ func buildCompareResult(compare *ghclient.CompareResult, base, head string) mode
 			Author:    c.Commit.Author.Name,
 			Date:      c.Commit.Author.Date,
 			URL:       c.HTMLURL,
-			LinearIDs: tickets,
+			TicketIDs: tickets,
 		}
 		result.Commits = append(result.Commits, ci)
 	}

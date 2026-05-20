@@ -4,40 +4,40 @@ import "time"
 
 // RepoStatus represents the full status of a repository's release pipeline.
 type RepoStatus struct {
-	Name          string                 `json:"name"`
-	Label         string                 `json:"label"`
-	GitHubPath    string                 `json:"github_path"`
-	Stages        map[string]StageStatus `json:"stages"`
-	BranchSHAs    map[string]string      `json:"branch_shas"`
-	DriftWarnings []DriftWarning         `json:"drift_warnings"`
-	EnvironmentURLs map[string]string    `json:"environment_urls"`
-	HasLTS        bool                   `json:"has_lts"`
-	LatestReleases map[string]*RepoRelease `json:"latest_releases,omitempty"`
+	Name            string                  `json:"name"`
+	Label           string                  `json:"label"`
+	GitHubPath      string                  `json:"github_path"`
+	Stages          map[string]StageStatus  `json:"stages"`
+	BranchSHAs      map[string]string       `json:"branch_shas"`
+	DriftWarnings   []DriftWarning          `json:"drift_warnings"`
+	EnvironmentURLs map[string]string       `json:"environment_urls"`
+	HasLTS          bool                    `json:"has_lts"`
+	LatestReleases  map[string]*RepoRelease `json:"latest_releases,omitempty"`
 }
 
 // StageStatus represents the status of a single promotion stage.
 type StageStatus struct {
-	Stage           string          `json:"stage"`
-	SourceBranch    string          `json:"source_branch"`
-	TargetBranch    string          `json:"target_branch"`
-	PR              *PRInfo         `json:"pr,omitempty"`
-	Blocked         bool            `json:"blocked"`
-	BlockReason     string          `json:"block_reason,omitempty"`
-	WorkflowHealth       WorkflowHealth `json:"workflow_health"`        // target branch deploy status
-	SourceWorkflowHealth WorkflowHealth `json:"source_workflow_health"` // source branch pipeline status
+	Stage                string         `json:"stage"`
+	SourceBranch         string         `json:"source_branch"`
+	TargetBranch         string         `json:"target_branch"`
+	PR                   *PRInfo        `json:"pr,omitempty"`
+	Blocked              bool           `json:"blocked"`
+	BlockReason          string         `json:"block_reason,omitempty"`
+	WorkflowHealth       WorkflowHealth `json:"workflow_health"`
+	SourceWorkflowHealth WorkflowHealth `json:"source_workflow_health"`
 	K8sHealth            K8sHealth      `json:"k8s_health"`
 	CommitsAhead         int            `json:"commits_ahead"`
 }
 
 // WorkflowHealth represents the health of a GitHub Actions workflow.
 type WorkflowHealth struct {
-	Status    string `json:"status"` // "success", "failure", "in_progress", "unknown"
-	RunURL    string `json:"run_url,omitempty"`
-	RunID     int64  `json:"run_id,omitempty"`
-	Commit    string `json:"commit,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
-	CompletedAt string `json:"completed_at,omitempty"`
-	Jobs []WorkflowJobSummary `json:"jobs,omitempty"`
+	Status      string               `json:"status"` // "success", "failure", "in_progress", "unknown"
+	RunURL      string               `json:"run_url,omitempty"`
+	RunID       int64                `json:"run_id,omitempty"`
+	Commit      string               `json:"commit,omitempty"`
+	UpdatedAt   string               `json:"updated_at,omitempty"`
+	CompletedAt string               `json:"completed_at,omitempty"`
+	Jobs        []WorkflowJobSummary `json:"jobs,omitempty"`
 }
 
 // K8sHealth represents the health of pods in a Kubernetes namespace.
@@ -51,11 +51,11 @@ type K8sHealth struct {
 
 // PRInfo represents a GitHub pull request.
 type PRInfo struct {
-	Number  int    `json:"number"`
-	URL     string `json:"url"`
-	Status  string `json:"status"` // "open", "merged", "approved", "changes_requested"
-	Title   string `json:"title"`
-	Author  string `json:"author"`
+	Number       int    `json:"number"`
+	URL          string `json:"url"`
+	Status       string `json:"status"` // "open", "merged", "approved", "changes_requested"
+	Title        string `json:"title"`
+	Author       string `json:"author"`
 	FilesChanged int    `json:"files_changed,omitempty"`
 	Additions    int    `json:"additions,omitempty"`
 	Deletions    int    `json:"deletions,omitempty"`
@@ -89,7 +89,7 @@ type CommitInfo struct {
 	Author    string    `json:"author"`
 	Date      time.Time `json:"date"`
 	URL       string    `json:"url"`
-	LinearIDs []string  `json:"linear_ids,omitempty"`
+	TicketIDs []string  `json:"ticket_ids,omitempty"`
 }
 
 // CompareResult represents the result of a branch comparison.
@@ -114,9 +114,9 @@ type HotfixRequest struct {
 
 // PromoteResponse is the response from a promotion.
 type PromoteResponse struct {
-	PRURL   string `json:"pr_url"`
-	PRNumber int   `json:"pr_number"`
-	Message string `json:"message"`
+	PRURL    string `json:"pr_url"`
+	PRNumber int    `json:"pr_number"`
+	Message  string `json:"message"`
 }
 
 // UserInfo represents the current authenticated user.
@@ -174,33 +174,4 @@ type RepoRelease struct {
 	Body        string    `json:"body"`
 	HTMLURL     string    `json:"html_url"`
 	PublishedAt time.Time `json:"published_at"`
-}
-
-// GardenPartyUpdateRequest is the request body for updating the GardenParty scene.
-type GardenPartyUpdateRequest struct {
-	SceneID string `json:"scene_id"`
-	Backend string `json:"backend"` // "erth.ai" or "next.erth.ai"
-}
-
-// GardenPartyUpdateResponse is the response from a GardenParty update.
-type GardenPartyUpdateResponse struct {
-	JobID   string `json:"job_id"`
-	Status  string `json:"status"`
-	Message string `json:"message"`
-}
-
-// GardenPartyInfo represents the current GardenParty configuration.
-type GardenPartyInfo struct {
-	SceneID  string `json:"scene_id"`
-	Backend  string `json:"backend"`
-	SceneURL string `json:"scene_url"`
-}
-
-// GardenPartyBuildStatus represents the status of an Amplify build.
-type GardenPartyBuildStatus struct {
-	JobID     string               `json:"job_id"`
-	Status    string               `json:"status"` // "PENDING","RUNNING","SUCCEED","FAILED","CANCELLING","CANCELLED"
-	Steps     []WorkflowJobSummary `json:"steps"`
-	StartedAt string              `json:"started_at,omitempty"`
-	EndedAt   string              `json:"ended_at,omitempty"`
 }

@@ -1,15 +1,54 @@
 package config
 
-import "os"
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// StageConfig defines a single promotion stage.
+type StageConfig struct {
+	Name   string `json:"name" yaml:"name"`     // e.g. "dev-to-staging"
+	Source string `json:"source" yaml:"source"` // e.g. "development"
+	Target string `json:"target" yaml:"target"` // e.g. "staging"
+}
 
 // RepoConfig holds configuration for a single repository.
 type RepoConfig struct {
-	Name            string
-	Label           string
-	GitHubPath      string
-	MonitorWorkflow string
-	Namespaces      map[string]string
-	EnvironmentURLs map[string]string
+	Name            string            `json:"name" yaml:"name"`
+	Label           string            `json:"label" yaml:"label"`
+	GitHubPath      string            `json:"github_path" yaml:"github_path"` // "owner/repo"
+	MonitorWorkflow string            `json:"monitor_workflow" yaml:"monitor_workflow"`
+	Namespaces      map[string]string `json:"namespaces,omitempty" yaml:"namespaces,omitempty"`
+	EnvironmentURLs map[string]string `json:"environment_urls,omitempty" yaml:"environment_urls,omitempty"`
+}
+
+// Owner returns the GitHub owner from the GitHubPath (e.g. "kumaranand48" from "kumaranand48/my-repo").
+func (r RepoConfig) Owner() string {
+	parts := strings.SplitN(r.GitHubPath, "/", 2)
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[0]
+}
+
+// Repo returns the GitHub repo name from the GitHubPath (e.g. "my-repo" from "kumaranand48/my-repo").
+func (r RepoConfig) Repo() string {
+	parts := strings.SplitN(r.GitHubPath, "/", 2)
+	if len(parts) < 2 {
+		return r.GitHubPath
+	}
+	return parts[1]
+}
+
+// TicketConfig holds configuration for ticket extraction from commit messages.
+type TicketConfig struct {
+	Pattern     string `json:"pattern" yaml:"pattern"`
+	URLTemplate string `json:"url_template" yaml:"url_template"`
 }
 
 // AppConfig holds global application configuration.
@@ -20,84 +59,61 @@ type AppConfig struct {
 	AllowedDomain      string
 	SessionSecret      string
 	GitHubToken        string
-	GitHubOrg          string
 	Repos              []RepoConfig
+	Stages             []StageConfig
+	Ticket             TicketConfig
 }
 
-// Repos returns the list of all repository configurations.
-func Repos() []RepoConfig {
-	return []RepoConfig{
-		{
-			Name:            "ai-3d-sandbox",
-			Label:           "Stem Studio",
-			GitHubPath:      "dotErth/ai-3d-sandbox",
-			MonitorWorkflow: "pipeline.yml",
-			// Only develop-cluster namespaces — no K8s access to main/lts (different cluster)
-			Namespaces: map[string]string{
-				"development": "dotearth-shadoweditor",
-				"staging":     "dotearth-shadoweditor-qa",
-			},
-			EnvironmentURLs: map[string]string{
-				"development": "https://develop.erth.ai",
-				"staging":     "https://staging.erth.ai",
-				"main":        "https://next.erth.ai",
-				"lts":         "https://erth.ai",
-			},
-		},
-		{
-			Name:            "ai-3d-sandbox-mp-server",
-			Label:           "Multiplayer",
-			GitHubPath:      "dotErth/ai-3d-sandbox-mp-server",
-			MonitorWorkflow: "pipeline.yml",
-			Namespaces: map[string]string{
-				"development": "dotearth-shadoweditor",
-				"staging":     "dotearth-shadoweditor-qa",
-			},
-			EnvironmentURLs: map[string]string{
-				"development": "https://multiplayer.develop.erth.ai",
-				"staging":     "https://multiplayer.staging.erth.ai",
-				"main":        "https://multiplayer.next.erth.ai",
-				"lts":         "https://multiplayer.erth.ai",
-			},
-		},
-		{
-			Name:            "ai-3d-sandbox-copilot",
-			Label:           "Copilot",
-			GitHubPath:      "dotErth/ai-3d-sandbox-copilot",
-			MonitorWorkflow: "deploy.yml",
-			Namespaces: map[string]string{
-				"development": "dotearth-shadoweditor",
-				"staging":     "dotearth-shadoweditor-qa",
-			},
-			EnvironmentURLs: map[string]string{
-				"development": "https://copilot.api.develop.erth.ai",
-				"staging":     "https://copilot.api.staging.erth.ai",
-				"main":        "https://copilot.api.next.erth.ai",
-				"lts":         "https://copilot.api.erth.ai",
-			},
-		},
-		{
-			Name:            "stemstudio-growafarm",
-			Label:           "Garden Party",
-			GitHubPath:      "dotErth/stemstudio-growafarm",
-			MonitorWorkflow: "pipeline.yml",
-			Namespaces: map[string]string{
-				"development": "dotearth-shadoweditor",
-				"staging":     "dotearth-shadoweditor-qa",
-			},
-			EnvironmentURLs: map[string]string{
-				"development": "https://gardenparty.api.develop.erth.ai",
-				"staging":     "https://gardenparty.api.staging.erth.ai",
-				"main":        "https://gardenparty.api.next.erth.ai",
-				"lts":         "https://gardenparty.api.erth.ai",
-			},
-		},
+// reposFile is the structure of the repos configuration file.
+type reposFile struct {
+	Repos  []RepoConfig  `json:"repos" yaml:"repos"`
+	Stages []StageConfig `json:"stages,omitempty" yaml:"stages,omitempty"`
+	Ticket *TicketConfig `json:"ticket,omitempty" yaml:"ticket,omitempty"`
+}
+
+// DefaultStages returns the default promotion stages if none are configured.
+func DefaultStages() []StageConfig {
+	return []StageConfig{
+		{Name: "dev-to-staging", Source: "development", Target: "staging"},
+		{Name: "staging-to-main", Source: "staging", Target: "main"},
+		{Name: "main-to-lts", Source: "main", Target: "lts"},
 	}
 }
 
-// GetRepoByName returns a RepoConfig by its short name.
-func GetRepoByName(name string) (*RepoConfig, bool) {
-	for _, r := range Repos() {
+// LoadReposFromFile loads repository configurations from a JSON or YAML file.
+func LoadReposFromFile(path string) ([]RepoConfig, []StageConfig, *TicketConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("reading repos config %s: %w", path, err)
+	}
+
+	var rf reposFile
+
+	if strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") {
+		if err := yaml.Unmarshal(data, &rf); err != nil {
+			return nil, nil, nil, fmt.Errorf("parsing YAML config %s: %w", path, err)
+		}
+	} else {
+		if err := json.Unmarshal(data, &rf); err != nil {
+			return nil, nil, nil, fmt.Errorf("parsing JSON config %s: %w", path, err)
+		}
+	}
+
+	if len(rf.Repos) == 0 {
+		return nil, nil, nil, fmt.Errorf("no repos defined in %s", path)
+	}
+
+	stages := rf.Stages
+	if len(stages) == 0 {
+		stages = DefaultStages()
+	}
+
+	return rf.Repos, stages, rf.Ticket, nil
+}
+
+// GetRepoByName returns a RepoConfig by its short name from the given list.
+func GetRepoByName(repos []RepoConfig, name string) (*RepoConfig, bool) {
+	for _, r := range repos {
 		if r.Name == name {
 			return &r, true
 		}
@@ -108,16 +124,32 @@ func GetRepoByName(name string) (*RepoConfig, bool) {
 // LoadAppConfig loads the application config from environment variables.
 func LoadAppConfig() *AppConfig {
 	allowedUsers := splitCSV(os.Getenv("ALLOWED_USERS"))
-	return &AppConfig{
+
+	cfg := &AppConfig{
 		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
 		AllowedUsers:       allowedUsers,
-		AllowedDomain:      getEnvOrDefault("ALLOWED_DOMAIN", "dotearth.io"),
+		AllowedDomain:      os.Getenv("ALLOWED_DOMAIN"),
 		SessionSecret:      os.Getenv("SESSION_SECRET"),
 		GitHubToken:        os.Getenv("GITHUB_TOKEN"),
-		GitHubOrg:          getEnvOrDefault("GITHUB_ORG", "dotErth"),
-		Repos:              Repos(),
 	}
+
+	// Load repos from config file
+	reposPath := os.Getenv("REPOS_CONFIG")
+	if reposPath == "" {
+		reposPath = "/etc/shipyard/repos.yaml"
+	}
+	repos, stages, ticket, err := LoadReposFromFile(reposPath)
+	if err != nil {
+		log.Fatalf("FATAL: failed to load repos config: %v", err)
+	}
+	cfg.Repos = repos
+	cfg.Stages = stages
+	if ticket != nil {
+		cfg.Ticket = *ticket
+	}
+
+	return cfg
 }
 
 func splitCSV(s string) []string {
@@ -152,11 +184,4 @@ func trimSpace(s string) string {
 		end--
 	}
 	return s[start:end]
-}
-
-func getEnvOrDefault(key, defaultVal string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return defaultVal
 }
